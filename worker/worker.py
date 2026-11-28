@@ -57,13 +57,39 @@ class Worker:
             run_handler(),
             timeout=self.task_timeout
         )
+    
 
-    async def dispatch(self, task):
-        task_name = task["task_name"]
+
+    def validate_task_payload(self, task):
+        if not isinstance(task, dict):
+            raise TypeError("Task must be a dictionary")
+
+        if "task_name" not in task:
+            raise ValueError("Task name is missing")
+
+        self.validate_task_name(task["task_name"])
+
         args = task.get("args", [])
 
+        if not isinstance(args, list):
+            raise TypeError("Task arguments must be a list")
+
+    
+    async def dispatch(self, task):
+        task_name = (
+            task.get("task_name", "unknown")
+            if isinstance(task, dict)
+            else "unknown"
+        )
+
         try:
+            self.validate_task_payload(task)
+
+            task_name = task["task_name"]
+            args = task.get("args", [])
+
             result = await self.execute_async(task_name, *args)
+
             return WorkerResult(task_name, result=result)
 
         except TimeoutError:
@@ -71,6 +97,7 @@ class Worker:
                 task_name,
                 error=f"Task execution timed out after {self.task_timeout} seconds"
             )
+
         except Exception as e:
             return WorkerResult(
                 task_name,

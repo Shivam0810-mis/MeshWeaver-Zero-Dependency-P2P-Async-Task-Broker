@@ -308,5 +308,40 @@ async def test_worker_continues_after_task_failure():
     assert worker.results[1].success is True
     assert worker.results[1].result == 30
 
+@pytest.mark.asyncio
+async def test_invalid_task_payload_type():
+    worker = Worker()
+
+    result = await worker.dispatch(None)
+
+    assert result.success is False
+    assert "Task must be a dictionary" in result.error
+
+
+@pytest.mark.asyncio
+async def test_missing_task_name():
+    worker = Worker()
+
+    result = await worker.dispatch({
+        "args": [10, 20]
+    })
+
+    assert result.success is False
+    assert "Task name is missing" in result.error
+
+
+@pytest.mark.asyncio
+async def test_invalid_task_arguments():
+    worker = Worker()
+    worker.register_handler("addition", add)
+
+    result = await worker.dispatch({
+        "task_name": "addition",
+        "args": "hello"
+    })
+
+    assert result.success is False
+    assert "Task arguments must be a list" in result.error
+
 
 
