@@ -8,3 +8,14 @@ venv/
 .pytest_cache/
 .coverage
 .vscode/
+# Frontend dependencies and local environment
+frontend/node_modules/
+frontend/.env
+frontend/.env.local
+
+# Local backup and source dump
+frontend/src/App.backup.jsx
+phase1_dump.txt
+
+# Python cache
+__pycache__/

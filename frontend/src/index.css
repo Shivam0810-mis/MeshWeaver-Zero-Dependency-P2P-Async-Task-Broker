@@ -1,0 +1,8 @@
+@tailwind base;@tailwind components;@tailwind utilities;
+html{scroll-behavior:smooth}body{@apply bg-bg text-slate-50 font-sans antialiased;
+background-image:radial-gradient(60% 40% at 80% 0%,#8B5CF633,transparent),radial-gradient(50% 40% at 0% 30%,#22D3EE1f,transparent)}
+.grad{@apply bg-gradient-to-r from-acc to-cy bg-clip-text text-transparent}
+.glass{@apply bg-card/70 backdrop-blur border border-white/10 rounded-2xl}
+.flow{stroke-dasharray:6 8;animation:flow 1.4s linear infinite}.pulse{animation:pulse 2.4s ease-in-out infinite;transform-box:fill-box;transform-origin:center}
+@keyframes flow{to{stroke-dashoffset:-28}}@keyframes pulse{50%{transform:scale(1.25);opacity:.7}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;scroll-behavior:auto!important;transition:none!important}}
