@@ -205,9 +205,20 @@ python -m unittest tests.test_integration_smoke -v
 python -m compileall meshweaver tests worker
 ```
 
-## Current Verification Results
+## Latest Verification Results
 
-The following results were verified during the Day 14 mid-review preparation:
+The latest confirmed full regression run was performed on 28 November 2026.
+
+| Verification | Result |
+|---|---:|
+| Complete unittest suite | 79/79 passed |
+| Execution time | 2.626 seconds |
+
+The Day 17 validation work added coverage for malformed payloads, task expiry, and invalid execution results. These changes were committed as `33cfa2e` on `feature/member-4-integration`.
+
+### Earlier Day 14 Verification
+
+The following results were recorded during Day 14 mid-review preparation:
 
 | Verification | Result |
 |---|---:|
@@ -217,7 +228,7 @@ The following results were verified during the Day 14 mid-review preparation:
 | Worker pytest suite | 15/15 passed |
 | Compile check | Passed |
 
-These results represent the verification run performed during mid-review preparation.
+The earlier results are retained as historical evidence and should not be interpreted as the latest test run.
 
 ## Project Development Progress
 
@@ -260,7 +271,7 @@ Planned focus areas:
 - Clean environment installation verification.
 - Final documentation and demonstration preparation.
 
-**Development Status:** Week 1 and Week 2 activities have been completed according to the current project progress report. Week 3 focuses on reliability, recovery and integration testing.
+**Development Status:** Week 1 and Week 2 activities have been completed according to the current project progress report. Day 17 reliability validation work has been completed and committed as `33cfa2e`. The remaining Week 3 activities (Days 18-20), covering persistence recovery, multi-peer testing, and documentation/regression work, are not yet confirmed as completed.
 
 Planned features are not considered implemented until their functionality has been verified through source code and appropriate tests.
 
