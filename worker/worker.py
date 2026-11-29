@@ -40,7 +40,8 @@ class Worker:
         function = self.handlers[task_name]
         return function(*args)
 
-    async def execute_async(self, task_name, *args):
+
+    async def execute_async(self, task_name, *args, **kwargs):
         self.validate_task_name(task_name)
 
         if task_name not in self.handlers:
@@ -50,59 +51,83 @@ class Worker:
 
         async def run_handler():
             if asyncio.iscoroutinefunction(function):
-                return await function(*args)
-            return function(*args)
+                return await function(*args, **kwargs)
+
+            return function(*args, **kwargs)
 
         return await asyncio.wait_for(
             run_handler(),
             timeout=self.task_timeout
         )
-    
 
 
     def validate_task_payload(self, task):
         if not isinstance(task, dict):
             raise TypeError("Task must be a dictionary")
 
-        if "task_name" not in task:
+        task_name = task.get("name", task.get("task_name"))
+
+        if task_name is None:
             raise ValueError("Task name is missing")
 
-        self.validate_task_name(task["task_name"])
+        self.validate_task_name(task_name)
 
         args = task.get("args", [])
+        kwargs = task.get("kwargs", {})
 
         if not isinstance(args, list):
             raise TypeError("Task arguments must be a list")
 
-    
+        if not isinstance(kwargs, dict):
+            raise TypeError("Task keyword arguments must be a dictionary")
+
+
+
     async def dispatch(self, task):
-        task_name = (
-            task.get("task_name", "unknown")
-            if isinstance(task, dict)
-            else "unknown"
-        )
+        task_name = "unknown"
+        task_id = None
+        assignment_id = None
+
+        if isinstance(task, dict):
+            task_name = task.get("name", task.get("task_name", "unknown"))
+            task_id = task.get("task_id")
+            assignment_id = task.get("assignment_id")
 
         try:
             self.validate_task_payload(task)
 
-            task_name = task["task_name"]
             args = task.get("args", [])
+            kwargs = task.get("kwargs", {})
 
-            result = await self.execute_async(task_name, *args)
+            result = await self.execute_async(
+                task_name,
+                *args,
+                **kwargs
+            )
 
-            return WorkerResult(task_name, result=result)
+            return WorkerResult(
+                task_name,
+                result=result,
+                task_id=task_id,
+                assignment_id=assignment_id
+            )
 
         except TimeoutError:
             return WorkerResult(
                 task_name,
-                error=f"Task execution timed out after {self.task_timeout} seconds"
+                error=f"Task execution timed out after {self.task_timeout} seconds",
+                task_id=task_id,
+                assignment_id=assignment_id
             )
 
         except Exception as e:
             return WorkerResult(
                 task_name,
-                error=f"{type(e).__name__}: {str(e)}"
+                error=f"{type(e).__name__}: {str(e)}",
+                task_id=task_id,
+                assignment_id=assignment_id
             )
+
 
     async def receive_task(self, task):
         await self.task_queue.put(task)

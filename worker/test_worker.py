@@ -115,6 +115,8 @@ def test_worker_result_to_dict():
 
     expected = {
         "task_name": "addition",
+        "task_id":None,
+        "assignment_id":None,
         "success": True,
         "result": 30,
         "error": None
@@ -342,6 +344,82 @@ async def test_invalid_task_arguments():
 
     assert result.success is False
     assert "Task arguments must be a list" in result.error
+def test_worker_result_preserves_task_identifiers():
+    output = WorkerResult(
+        "addition",
+        result=30,
+        task_id="TASK101",
+        assignment_id="ASSIGN501"
+    )
+
+    assert output.task_id == "TASK101"
+    assert output.assignment_id == "ASSIGN501"
+
+    data = output.to_dict()
+
+    assert data["task_id"] == "TASK101"
+    assert data["assignment_id"] == "ASSIGN501"
+@pytest.mark.asyncio
+async def test_worker_dispatch_broker_payload():
+    worker = Worker()
+    worker.register_handler("addition", add)
+
+    task = {
+        "assignment_id": "ASSIGN501",
+        "task_id": "TASK101",
+        "name": "addition",
+        "args": [10, 20],
+        "kwargs": {}
+    }
+
+    result = await worker.dispatch(task)
+
+    assert result.success is True
+    assert result.result == 30
+    assert result.task_id == "TASK101"
+    assert result.assignment_id == "ASSIGN501"
+@pytest.mark.asyncio
+async def test_worker_dispatch_keyword_arguments():
+    worker = Worker()
+
+    def greet(name, greeting="Hello"):
+        return f"{greeting}, {name}"
+
+    worker.register_handler("greeting", greet)
+
+    task = {
+        "assignment_id": "ASSIGN502",
+        "task_id": "TASK102",
+        "name": "greeting",
+        "args": ["Divya"],
+        "kwargs": {"greeting": "Welcome"}
+    }
+
+    result = await worker.dispatch(task)
+
+    assert result.success is True
+    assert result.result == "Welcome, Divya"
+@pytest.mark.asyncio
+async def test_worker_preserves_identifiers_on_failure():
+    worker = Worker()
+
+    def divide(a, b):
+        return a / b
+
+    worker.register_handler("division", divide)
+
+    result = await worker.dispatch({
+        "assignment_id": "ASSIGN503",
+        "task_id": "TASK103",
+        "name": "division",
+        "args": [10, 0],
+        "kwargs": {}
+    })
+
+    assert result.success is False
+    assert result.task_id == "TASK103"
+    assert result.assignment_id == "ASSIGN503"
+    assert "ZeroDivisionError" in result.error
 
 
 
