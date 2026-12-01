@@ -2,6 +2,7 @@
 import json
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -58,6 +59,7 @@ class TestBrokerStorage(unittest.TestCase):
 
     def test_storage_failure_does_not_enqueue_task(self):
         failing_database = Mock()
+        failing_database.get_all_tasks.return_value = []
         failing_database.add_task.side_effect = RuntimeError(
             "Simulated database failure"
         )
@@ -144,6 +146,122 @@ class TestBrokerStorage(unittest.TestCase):
         self.assertEqual(stored_task["assigned_peer_id"], "peer-1")
         self.assertEqual(json.loads(stored_task["result"]), 30)
 
+    def test_queued_task_is_restored_after_broker_restart(self):
+        deadline = datetime.now(timezone.utc) + timedelta(hours=2)
+
+        original_task = self.broker.register_task(
+            "add_numbers",
+            args=(10, 20),
+            max_attempts=5,
+            deadline_at=deadline,
+        )
+
+        # Create a new Broker using the same database.
+        restored_broker = Broker(database=self.db)
+
+        restored_task = restored_broker.get_task(
+            original_task.task_id
+        )
+
+        self.assertEqual(
+            restored_task.task_id,
+            original_task.task_id,
+        )
+        self.assertEqual(restored_task.name, "add_numbers")
+        self.assertEqual(restored_task.args, (10, 20))
+        self.assertEqual(restored_task.max_attempts, 5)
+        self.assertEqual(restored_task.deadline_at, deadline)
+        self.assertEqual(restored_task.status, TaskStatus.QUEUED)
+
+        self.assertEqual(restored_broker.task_count(), 1)
+        self.assertEqual(restored_broker.pending_count(), 1)
+
+    def test_overdue_task_is_expired_after_broker_restart(self):
+        deadline = datetime.now(timezone.utc) - timedelta(minutes=5)
+
+        original_task = self.broker.register_task(
+            "add_numbers",
+            args=(10, 20),
+            deadline_at=deadline,
+        )
+
+        restored_broker = Broker(database=self.db)
+
+        restored_task = restored_broker.get_task(
+            original_task.task_id
+        )
+
+        self.assertEqual(restored_task.status, TaskStatus.EXPIRED)
+
+        stored_task = self.db.get_task(original_task.task_id)
+        self.assertEqual(
+            stored_task["status"],
+            TaskStatus.EXPIRED.value,
+        )
+
+        self.assertEqual(restored_broker.task_count(), 1)
+        self.assertEqual(restored_broker.pending_count(), 0)
+
+    def test_active_tasks_are_restored_without_requeueing(self):
+        assigned_task = self.broker.register_task(
+            "add_numbers",
+            args=(10, 20),
+        )
+
+        running_task = self.broker.register_task(
+            "multiply_numbers",
+            args=(5, 6),
+        )
+
+        self.db.update_task(
+            task_id=assigned_task.task_id,
+            status=TaskStatus.ASSIGNED.value,
+        )
+
+        self.db.update_task(
+            task_id=running_task.task_id,
+            status=TaskStatus.RUNNING.value,
+        )
+
+        restored_broker = Broker(database=self.db)
+
+        restored_assigned = restored_broker.get_task(
+            assigned_task.task_id
+        )
+        restored_running = restored_broker.get_task(
+            running_task.task_id
+        )
+
+        self.assertEqual(
+            restored_assigned.status,
+            TaskStatus.ASSIGNED,
+        )
+        self.assertEqual(
+            restored_running.status,
+            TaskStatus.RUNNING,
+        )
+
+        self.assertEqual(restored_broker.task_count(), 2)
+        self.assertEqual(restored_broker.pending_count(), 0)
+
+    def test_expiration_persistence_failure_raises_storage_error(self):
+        deadline = datetime.now(timezone.utc) - timedelta(minutes=5)
+
+        original_task = self.broker.register_task(
+            "add_numbers",
+            args=(10, 20),
+            deadline_at=deadline,
+        )
+
+        self.db.update_task = Mock(return_value=False)
+
+        with self.assertRaises(StorageError):
+            Broker(database=self.db)
+
+        self.assertEqual(
+            self.db.get_task(original_task.task_id)["status"],
+            TaskStatus.QUEUED.value,
+        )
 
 if __name__ == "__main__":
     unittest.main()

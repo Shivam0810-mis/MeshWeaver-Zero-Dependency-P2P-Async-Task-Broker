@@ -69,6 +69,21 @@ class TestDatabase(unittest.TestCase):
         self.assertIsNotNone(task)
         self.assertEqual(task["task_type"], "calculation")
         self.assertEqual(task["status"], "pending")
+        self.assertIsNone(task["deadline_at"])
+
+    def test_add_task_with_deadline(self):
+        deadline = "2026-12-01T12:00:00+00:00"
+
+        self.db.add_task(
+            "task-deadline",
+            "calculation",
+            '{"value": 10}',
+            deadline_at=deadline,
+        )
+
+        task = self.db.get_task("task-deadline")
+
+        self.assertEqual(task["deadline_at"], deadline)
 
     def test_get_all_tasks(self):
         self.db.add_task("task-1", "calculation", '{"value": 10}')
@@ -90,6 +105,38 @@ class TestDatabase(unittest.TestCase):
         self.assertTrue(updated)
         self.assertEqual(task["status"], "completed")
         self.assertEqual(task["result"], '{"answer": 20}')
+
+    def test_update_task_deadline(self):
+        self.db.add_task("task-1", "calculation", '{"value": 10}')
+
+        deadline = "2026-12-01T12:00:00+00:00"
+
+        updated = self.db.update_task(
+            "task-1",
+            "assigned",
+            deadline_at=deadline,
+        )
+
+        task = self.db.get_task("task-1")
+
+        self.assertTrue(updated)
+        self.assertEqual(task["deadline_at"], deadline)
+
+    def test_update_task_preserves_deadline_when_omitted(self):
+        deadline = "2026-12-01T12:00:00+00:00"
+
+        self.db.add_task(
+            "task-1",
+            "calculation",
+            '{"value": 10}',
+            deadline_at=deadline,
+        )
+
+        self.db.update_task("task-1", "completed")
+
+        task = self.db.get_task("task-1")
+
+        self.assertEqual(task["deadline_at"], deadline)
 
     def test_update_task_preserves_optional_fields_when_omitted(self):
         self.db.add_peer("peer-1", "127.0.0.1", 5000)
@@ -126,7 +173,6 @@ class TestDatabase(unittest.TestCase):
             assigned_peer_id="peer-1"
         )
 
-        # Simulate application restart by creating a new Database instance
         restarted_db = Database(self.db.database_path)
         restarted_db.initialize()
 
@@ -135,6 +181,24 @@ class TestDatabase(unittest.TestCase):
         self.assertIsNotNone(task)
         self.assertEqual(task["status"], "assigned")
         self.assertEqual(task["assigned_peer_id"], "peer-1")
+
+    def test_task_deadline_persists_after_database_restart(self):
+        deadline = "2026-12-01T12:00:00+00:00"
+
+        self.db.add_task(
+            "task-restart",
+            "calculation",
+            '{"value": 10}',
+            deadline_at=deadline,
+        )
+
+        restarted_db = Database(self.db.database_path)
+        restarted_db.initialize()
+
+        task = restarted_db.get_task("task-restart")
+
+        self.assertIsNotNone(task)
+        self.assertEqual(task["deadline_at"], deadline)
 
     def test_delete_task(self):
         self.db.add_task("task-1", "calculation", '{"value": 10}')
@@ -150,10 +214,13 @@ class TestDatabase(unittest.TestCase):
         connection = self.db.get_connection()
         try:
             versions = connection.execute(
-                "SELECT version FROM schema_migrations"
+                "SELECT version FROM schema_migrations ORDER BY version"
             ).fetchall()
 
-            self.assertEqual([row["version"] for row in versions], [1])
+            self.assertEqual(
+                [row["version"] for row in versions],
+                [1, 2],
+            )
         finally:
             connection.close()
 
@@ -167,7 +234,7 @@ class TestDatabase(unittest.TestCase):
                 "SELECT COUNT(*) FROM schema_migrations"
             ).fetchone()[0]
 
-            self.assertEqual(count, 1)
+            self.assertEqual(count, 2)
         finally:
             connection.close()
 
@@ -181,73 +248,108 @@ class TestDatabase(unittest.TestCase):
         self.assertIsNotNone(self.db.get_task("task-migration"))
 
     def test_initialize_applies_new_migration(self):
-        class DatabaseWithV2(Database):
+        legacy_db_path = Path(self.temp_dir.name) / "legacy.db"
+
+        class DatabaseV1(Database):
             def _get_migrations(self):
                 migrations = super()._get_migrations()
-                migrations[2] = [
-                    """
-                    CREATE TABLE migration_test (
-                        id INTEGER PRIMARY KEY
-                    )
-                    """
-                ]
-                return migrations
+                return {1: migrations[1]}
 
-        upgraded_db = DatabaseWithV2(self.db.database_path)
+        legacy_db = DatabaseV1(str(legacy_db_path))
+        legacy_db.initialize()
+
+        # Insert data using the original Version 1 schema.
+        connection = legacy_db.get_connection()
+        try:
+            connection.execute(
+                """
+                INSERT INTO tasks (
+                    task_id, task_type, payload, status
+                )
+                VALUES (?, ?, ?, ?)
+                """,
+                (
+                    "legacy-task",
+                    "calculation",
+                    '{"value": 10}',
+                    "pending",
+                ),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        # Apply Version 2 migration.
+        upgraded_db = Database(str(legacy_db_path))
         upgraded_db.initialize()
+
+        task = upgraded_db.get_task("legacy-task")
 
         connection = upgraded_db.get_connection()
         try:
-            table = connection.execute(
-                """
-                SELECT name FROM sqlite_master
-                WHERE type = 'table' AND name = 'migration_test'
-                """
-            ).fetchone()
-
             version = connection.execute(
                 "SELECT MAX(version) FROM schema_migrations"
             ).fetchone()[0]
 
-            self.assertIsNotNone(table)
+            columns = [
+                row["name"]
+                for row in connection.execute(
+                    "PRAGMA table_info(tasks)"
+                ).fetchall()
+            ]
+
             self.assertEqual(version, 2)
+            self.assertIn("deadline_at", columns)
+            self.assertIsNotNone(task)
+            self.assertIsNone(task["deadline_at"])
         finally:
             connection.close()
 
     def test_initialize_rolls_back_failed_migration(self):
+        legacy_db_path = Path(self.temp_dir.name) / "rollback.db"
+
+        class DatabaseV1(Database):
+            def _get_migrations(self):
+                migrations = super()._get_migrations()
+                return {1: migrations[1]}
+
+        legacy_db = DatabaseV1(str(legacy_db_path))
+        legacy_db.initialize()
+
         class DatabaseWithFailedV2(Database):
             def _get_migrations(self):
                 migrations = super()._get_migrations()
                 migrations[2] = [
-                    "CREATE TABLE rollback_test (id INTEGER PRIMARY KEY)",
-                    "INVALID SQL STATEMENT"
+                    "ALTER TABLE tasks ADD COLUMN temporary_column TEXT",
+                    "INVALID SQL STATEMENT",
                 ]
                 return migrations
 
-        failing_db = DatabaseWithFailedV2(self.db.database_path)
+        failing_db = DatabaseWithFailedV2(str(legacy_db_path))
 
         with self.assertRaises(sqlite3.OperationalError):
             failing_db.initialize()
 
-        connection = self.db.get_connection()
+        connection = failing_db.get_connection()
         try:
-            table = connection.execute(
-                """
-                SELECT name FROM sqlite_master
-                WHERE type = 'table' AND name = 'rollback_test'
-                """
-            ).fetchone()
+            columns = [
+                row["name"]
+                for row in connection.execute(
+                    "PRAGMA table_info(tasks)"
+                ).fetchall()
+            ]
 
             version = connection.execute(
                 "SELECT MAX(version) FROM schema_migrations"
             ).fetchone()[0]
 
-            self.assertIsNone(table)
+            self.assertNotIn("temporary_column", columns)
+            self.assertNotIn("deadline_at", columns)
             self.assertEqual(version, 1)
         finally:
             connection.close()
 
-
+    
     def test_multiple_peers_and_tasks_recover_after_database_restart(self):
         self.db.add_peer("peer-1", "127.0.0.1", 5000)
         self.db.add_peer("peer-2", "127.0.0.2", 5001)
@@ -290,6 +392,3 @@ class TestDatabase(unittest.TestCase):
         self.assertEqual(completed["status"], "completed")
         self.assertEqual(completed["assigned_peer_id"], "peer-2")
         self.assertEqual(completed["result"], '{"answer": 60}')
-
-if __name__ == "__main__":
-    unittest.main()

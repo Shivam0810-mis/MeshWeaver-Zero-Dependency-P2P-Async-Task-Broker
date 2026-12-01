@@ -162,6 +162,21 @@ class Task:
 
         self.updated_at = self.created_at
 
+        if self.deadline_at is not None:
+            if not isinstance(self.deadline_at, datetime):
+                raise TaskValidationError(
+                    "deadline_at must be a datetime or None."
+                )
+
+            if (
+                self.deadline_at.tzinfo is None
+                or self.deadline_at.utcoffset() is None
+            ):
+                raise TaskValidationError(
+                    "deadline_at must be timezone-aware."
+                )
+
+            self.deadline_at = self.deadline_at.astimezone(timezone.utc)
     def is_expired(self, now: Optional[datetime] = None) -> bool:
         """Return True if the task is already EXPIRED or past ``deadline_at``."""
         if self.status == TaskStatus.EXPIRED:

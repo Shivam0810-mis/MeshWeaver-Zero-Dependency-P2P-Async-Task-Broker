@@ -2,6 +2,7 @@
 
 import json
 from datetime import datetime, timezone
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from ..core.errors import StorageError
@@ -110,6 +111,8 @@ class Broker:
         self._scheduler = (
             task_scheduler if task_scheduler is not None else scheduler()
         )
+        if self._database is not None:
+            self._restore_tasks()
         self._clock: Callable[[], datetime] = (
             clock if clock is not None else (lambda: datetime.now(timezone.utc))
         )
@@ -253,6 +256,7 @@ class Broker:
             args=normalized_args,
             kwargs=normalized_kwargs,
             max_attempts=max_attempts,
+            deadline_at=deadline_at,
             deadline_at=normalized_deadline,
         )
 
@@ -268,6 +272,7 @@ class Broker:
                 {
                     "args": list(task.args),
                     "kwargs": task.kwargs,
+                    "max_attempts": task.max_attempts,
                 },
                 allow_nan=False,
             )
@@ -278,6 +283,11 @@ class Broker:
                     task_type=task.name,
                     payload=payload,
                     status=task.status.value,
+                    deadline_at=(
+                        task.deadline_at.isoformat()
+                        if task.deadline_at is not None
+                        else None
+                    ),
                 )
             except Exception as exc:
                 raise StorageError(
@@ -580,6 +590,80 @@ class Broker:
                 ) from exc
 
         return task, selected_peer
+
+    def _restore_tasks(self) -> None:
+        """Restore previously persisted tasks from the database."""
+
+        try:
+            stored_tasks = self._database.get_all_tasks()
+
+            for record in stored_tasks:
+                payload = json.loads(record["payload"])
+
+                deadline_value = record.get("deadline_at")
+                deadline_at = (
+                    datetime.fromisoformat(deadline_value)
+                    if deadline_value
+                    else None
+                )
+
+                task = Task(
+                    name=record["task_type"],
+                    args=payload.get("args", []),
+                    kwargs=payload.get("kwargs", {}),
+                    max_attempts=payload.get("max_attempts", 3),
+                    deadline_at=deadline_at,
+                )
+
+                task.task_id = record["task_id"]
+                task.status = TaskStatus(record["status"])
+
+                created_at = datetime.fromisoformat(
+                    record["created_at"]
+                )
+                updated_at = datetime.fromisoformat(
+                    record["updated_at"]
+                )
+
+                if created_at.tzinfo is None:
+                    created_at = created_at.replace(tzinfo=timezone.utc)
+
+                if updated_at.tzinfo is None:
+                    updated_at = updated_at.replace(tzinfo=timezone.utc)
+
+                task.created_at = created_at.astimezone(timezone.utc)
+                task.updated_at = updated_at.astimezone(timezone.utc)
+
+                # Expire overdue non-terminal tasks.
+                if (
+                    task.deadline_at is not None
+                    and task.deadline_at <= datetime.now(timezone.utc)
+                    and not task.is_terminal
+                ):
+                    updated = self._database.update_task(
+                        task_id=task.task_id,
+                        status=TaskStatus.EXPIRED.value,
+                    )
+
+                    if not updated:
+                        raise RuntimeError(
+                            f"Could not persist expiration for task "
+                            f"{task.task_id}"
+                        )
+
+                    task.status = TaskStatus.EXPIRED
+                    task.updated_at = datetime.now(timezone.utc)
+
+                self._tasks[task.task_id] = task
+
+                # Only restore tasks that are safe to execute again.
+                if task.status == TaskStatus.QUEUED:
+                    self._queue.enqueue(task.task_id)
+
+        except Exception as exc:
+            raise StorageError(
+                f"Could not restore tasks from database: {exc}"
+            ) from exc
 
     def task_count(self) -> int:
         """Return total registered task count."""
