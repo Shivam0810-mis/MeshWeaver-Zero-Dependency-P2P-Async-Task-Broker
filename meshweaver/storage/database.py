@@ -14,8 +14,7 @@ class Database:
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
         return connection
-    
-    
+
     def _get_migrations(self):
         """Return database migrations in version order."""
         return {
@@ -45,9 +44,13 @@ class Database:
                 )
                 """,
             ],
+            2: [
+                """
+                ALTER TABLE tasks
+                ADD COLUMN deadline_at TEXT
+                """
+            ],
         }
-
-
     
     def initialize(self) -> None:
         """Create the initial schema and apply pending migrations."""
@@ -191,10 +194,7 @@ class Database:
         finally:
             connection.close()
 
-
-
-    # Task CRUD operations
-
+    # Task CRUD operations   
     def add_task(
         self,
         task_id: str,
@@ -203,6 +203,7 @@ class Database:
         status: str = "pending",
         assigned_peer_id: str = None,
         result: str = None,
+        deadline_at: str = None,
     ) -> None:
         """Add a new task to the database."""
         connection = self.get_connection()
@@ -212,9 +213,9 @@ class Database:
                 """
                 INSERT INTO tasks (
                     task_id, task_type, payload, status,
-                    assigned_peer_id, result
+                    assigned_peer_id, result, deadline_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     task_id,
@@ -223,11 +224,13 @@ class Database:
                     status,
                     assigned_peer_id,
                     result,
+                    deadline_at,
                 ),
             )
             connection.commit()
         finally:
             connection.close()
+
 
     def get_task(self, task_id: str):
         """Retrieve a task using its ID."""
@@ -255,13 +258,14 @@ class Database:
             return [dict(task) for task in tasks]
         finally:
             connection.close()
-
+    
     def update_task(
         self,
         task_id: str,
         status: str,
         assigned_peer_id: str = None,
         result: str = None,
+        deadline_at: str = None,
     ) -> bool:
         """Update an existing task."""
         connection = self.get_connection()
@@ -273,10 +277,11 @@ class Database:
                 SET status = ?,
                     assigned_peer_id = COALESCE(?, assigned_peer_id),
                     result = COALESCE(?, result),
+                    deadline_at = COALESCE(?, deadline_at),
                     updated_at = CURRENT_TIMESTAMP
                 WHERE task_id = ?
                 """,
-                (status, assigned_peer_id, result, task_id),
+                (status, assigned_peer_id, result, deadline_at, task_id),
             )
             connection.commit()
 
