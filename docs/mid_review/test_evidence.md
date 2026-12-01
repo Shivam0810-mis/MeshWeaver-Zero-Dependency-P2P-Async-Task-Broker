@@ -311,3 +311,41 @@
 **Mid-review demonstration:** Pending — the review has not yet taken place.
 
 **Conclusion:** The complete unittest suite passed after the Day 17 test additions. The results verify the current tested behavior only; outstanding implementation gaps are explicitly recorded above.
+
+
+## 12. Day 18 – SQLite Persistence and Recovery Evidence (1 December 2026)
+
+**Purpose:** Verify SQLite persistence across database restarts, multiple peer/task records, migration rollback and broker storage failure handling.
+
+**New test added:**
+- `tests/test_database.py`: Added `test_multiple_peers_and_tasks_recover_after_database_restart`.
+  - Creates two peer records and three task records.
+  - Updates assigned and completed task states.
+  - Opens a new Database instance using the same database path.
+  - Verifies that both peers and all three tasks remain available.
+  - Verifies task statuses, assigned peer IDs and completed result data after restart.
+
+**Test execution:**
+
+**Command:** `python -m unittest tests.test_database tests.test_broker_storage -v`
+
+| Test suite | Result | Status |
+|---|---:|---|
+| Database tests | 16/16 passed | PASS |
+| Broker storage tests | 4/4 passed | PASS |
+| Combined execution | 20/20 passed | PASS |
+
+**Execution summary:** 20 tests passed in 0.648 seconds, with no failures or errors.
+
+**Additional verified behavior:**
+- Existing migration tests verify migration version tracking and rollback after a failed migration.
+- Existing broker storage tests verify that storage failure does not enqueue a task.
+- Task lifecycle status updates persist in SQLite.
+
+**Recovery limitations:**
+- SQLite records persist across database instances and restarts.
+- Automatic restoration of tasks into the broker's in-memory task registry and queue is not implemented in the inspected code.
+- In-flight task reconciliation and actual multi-peer network recovery are not established by these tests.
+- This evidence verifies database persistence, not complete broker process recovery.
+
+**Conclusion:** The focused database and broker-storage test suites passed after the Day 18 test addition. SQLite persistence behavior is verified for the tested scenarios. Automatic broker queue recovery remains an outstanding implementation gap.
