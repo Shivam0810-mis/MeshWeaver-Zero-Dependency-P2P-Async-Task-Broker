@@ -33,6 +33,7 @@ from time import monotonic
 from typing import Any, Callable, Dict, Iterable, Optional
 from uuid import uuid4
 
+from ..core.errors import StorageError
 from ..models.enums import MessageType
 from ..models.message import Message
 from .broker import Broker
@@ -259,6 +260,13 @@ class DispatchBroker(Broker):
                 self._ack_clock() + self._ack_timeout
             )
             self._reservations[selected.peer_id] += 1
+
+            try:
+                self._persist_task_status(task)
+            except StorageError:
+                self._rollback_unconfirmed_assignment(assignment)
+                raise
+
             return assignment
 
     async def dispatch_next(

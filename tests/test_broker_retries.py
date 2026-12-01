@@ -20,6 +20,7 @@ from meshweaver.broker import (
 from meshweaver.models.enums import MessageType
 from meshweaver.models.message import Message
 from meshweaver.storage.database import Database
+from meshweaver.core.errors import StorageError
 
 
 class FakeMonotonicClock:
@@ -303,6 +304,201 @@ class TestRetryPolicyForUnacknowledgedAndFailedAssignments(unittest.TestCase):
         self.assertEqual(task.last_error, "Assignment acknowledgement timed out.")
         self.assertEqual(broker.reservation_count("peer-1"), 0)
 
+class TestDeduplicationRetryInteraction(unittest.TestCase):
+    def test_duplicate_submission_key_after_ack_timeout_requeue(self):
+        ack_clock = FakeMonotonicClock(0.0)
+        broker = DispatchBroker(ack_timeout=5.0, ack_clock=ack_clock)
+        task = broker.submit_task_once(
+            "retry-key",
+            "retry_job",
+            10,
+            20,
+        )
+        peers = [PeerInfo("peer-a", cpu_usage=10, running_tasks=0, max_tasks=1)]
+
+        first_assignment = broker.assign_next(peers)
+        self.assertIsNotNone(first_assignment)
+        ack_clock.advance(5.0)
+        self.assertEqual(broker.process_ack_timeouts(), 1)
+        self.assertEqual(task.status, TaskStatus.QUEUED)
+        self.assertEqual(broker.pending_count(), 1)
+
+        duplicate = broker.submit_task_once(
+            "retry-key",
+            "retry_job",
+            10,
+            20,
+        )
+        self.assertEqual(duplicate.task_id, task.task_id)
+        self.assertEqual(duplicate.status, TaskStatus.QUEUED)
+        self.assertEqual(broker.pending_count(), 1)
+        self.assertEqual(broker.task_count(), 1)
+
+    def test_duplicate_submission_key_after_task_reject_requeue(self):
+        broker = DispatchBroker()
+        task = broker.submit_task_once(
+            "reject-key",
+            "reject_job",
+            10,
+            20,
+        )
+        peers = [PeerInfo("peer-a", cpu_usage=10, running_tasks=0, max_tasks=1)]
+
+        assignment = broker.assign_next(peers)
+        self.assertIsNotNone(assignment)
+        reject_msg = Message(
+            message_type=MessageType.TASK_REJECT,
+            sender_id="peer-a",
+            payload={
+                "assignment_id": assignment.assignment_id,
+                "reason": "worker busy",
+            },
+        )
+        self.assertTrue(broker.handle_message(reject_msg))
+        self.assertEqual(task.status, TaskStatus.QUEUED)
+        self.assertEqual(broker.pending_count(), 1)
+
+        duplicate = broker.submit_task_once(
+            "reject-key",
+            "reject_job",
+            10,
+            20,
+        )
+        self.assertEqual(duplicate.task_id, task.task_id)
+        self.assertEqual(duplicate.status, TaskStatus.QUEUED)
+        self.assertEqual(broker.pending_count(), 1)
+        self.assertEqual(broker.task_count(), 1)
+
+    def test_duplicate_submission_key_after_retry_exhaustion(self):
+        ack_clock = FakeMonotonicClock(0.0)
+        broker = DispatchBroker(ack_timeout=5.0, ack_clock=ack_clock)
+        task = broker.register_task(
+            "exhausted_job",
+            max_attempts=1,
+            submission_key="exhausted-key",
+        )
+        peers = [PeerInfo("peer-a", cpu_usage=10, running_tasks=0, max_tasks=1)]
+
+        assignment = broker.assign_next(peers)
+        self.assertIsNotNone(assignment)
+        ack_clock.advance(5.0)
+        self.assertEqual(broker.process_ack_timeouts(), 1)
+        self.assertEqual(task.status, TaskStatus.FAILED)
+        self.assertEqual(broker.pending_count(), 0)
+
+        duplicate = broker.register_task(
+            "exhausted_job",
+            max_attempts=1,
+            submission_key="exhausted-key",
+        )
+        self.assertEqual(duplicate.task_id, task.task_id)
+        self.assertEqual(duplicate.status, TaskStatus.FAILED)
+        self.assertEqual(broker.pending_count(), 0)
+        self.assertEqual(broker.task_count(), 1)
+
+    def test_duplicate_submission_key_after_expired_deadline(self):
+        utc_clock = FakeUtcClock(
+            datetime(2026, 11, 24, 12, 0, 0, tzinfo=timezone.utc)
+        )
+        broker = DispatchBroker(clock=utc_clock)
+        deadline = utc_clock.now + timedelta(seconds=5)
+        task = broker.submit_task_once_with_deadline(
+            "expired-key",
+            deadline,
+            "expired_job",
+        )
+        peers = [PeerInfo("peer-a", cpu_usage=10, running_tasks=0, max_tasks=1)]
+
+        utc_clock.advance(seconds=10)
+        self.assertIsNone(broker.assign_next(peers))
+        self.assertEqual(task.status, TaskStatus.EXPIRED)
+        self.assertEqual(broker.pending_count(), 0)
+
+        duplicate = broker.submit_task_once_with_deadline(
+            "expired-key",
+            deadline,
+            "expired_job",
+        )
+        self.assertEqual(duplicate.task_id, task.task_id)
+        self.assertEqual(duplicate.status, TaskStatus.EXPIRED)
+        self.assertEqual(broker.pending_count(), 0)
+        self.assertEqual(broker.task_count(), 1)
+
+    def test_duplicate_submission_key_after_successful_completion(self):
+        broker = DispatchBroker()
+        task = broker.submit_task_once(
+            "complete-key",
+            "complete_job",
+            10,
+            20,
+        )
+        peers = [PeerInfo("peer-a", cpu_usage=10, running_tasks=0, max_tasks=1)]
+
+        assignment = broker.assign_next(peers)
+        self.assertIsNotNone(assignment)
+        self.assertTrue(
+            broker.acknowledge(assignment.assignment_id, "peer-a")
+        )
+        self.assertTrue(
+            broker.complete(assignment.assignment_id, "peer-a")
+        )
+        self.assertEqual(task.status, TaskStatus.COMPLETED)
+        self.assertEqual(broker.pending_count(), 0)
+
+        duplicate = broker.submit_task_once(
+            "complete-key",
+            "complete_job",
+            10,
+            20,
+        )
+        self.assertEqual(duplicate.task_id, task.task_id)
+        self.assertEqual(duplicate.status, TaskStatus.COMPLETED)
+        self.assertEqual(broker.pending_count(), 0)
+        self.assertEqual(broker.task_count(), 1)
+
+    def test_storage_failure_during_retry_keeps_task_queued(self):
+        ack_clock = FakeMonotonicClock(0.0)
+
+        class FlakyDatabase:
+            def __init__(self):
+                self.calls = 0
+
+            def add_task(self, **kwargs):
+                pass
+
+            def update_task(self, **kwargs):
+                self.calls += 1
+                if self.calls >= 3:
+                    raise RuntimeError("Simulated database failure")
+                return True
+
+        database = FlakyDatabase()
+        broker = DispatchBroker(
+            database=database,
+            ack_timeout=5.0,
+            ack_clock=ack_clock,
+        )
+        task = broker.submit_task_once(
+            "storage-key",
+            "storage_job",
+            10,
+            20,
+        )
+        peers = [PeerInfo("peer-a", cpu_usage=10, running_tasks=0, max_tasks=1)]
+
+        assignment = broker.assign_next(peers)
+        self.assertIsNotNone(assignment)
+        ack_clock.advance(5.0)
+        self.assertEqual(broker.process_ack_timeouts(), 1)
+        self.assertEqual(task.status, TaskStatus.QUEUED)
+        self.assertEqual(broker.pending_count(), 1)
+
+        with self.assertRaises(StorageError):
+            broker.assign_next(peers)
+
+        self.assertEqual(task.status, TaskStatus.QUEUED)
+        self.assertEqual(broker.pending_count(), 1)
+        self.assertTrue(broker.has_submission_key("storage-key"))
 
 if __name__ == "__main__":
     unittest.main()
