@@ -1,7 +1,7 @@
 """FastAPI adapter. Run from repo root: uvicorn web.app:app --port 8000"""
 import os, sys
 from contextlib import asynccontextmanager
-from typing import Any, List
+from typing import Any, List, Dict
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
@@ -13,6 +13,7 @@ from .service import TaskService
 class TaskCreate(BaseModel):
     task_name: str
     args: List[Any] = Field(default_factory=list)
+    kwargs: Dict[str,Any] = Field(default_factory=dict)
 
 def create_app(db_path="data/meshweaver_web.db", max_concurrency=2):
     os.makedirs(os.path.dirname(db_path) or ".", exist_ok=True)
@@ -38,7 +39,7 @@ def create_app(db_path="data/meshweaver_web.db", max_concurrency=2):
     async def stats(): return await svc().stats()
     @app.post("/api/tasks", status_code=202)
     async def submit(body: TaskCreate):
-        try: tid = await svc().submit(body.task_name.strip(), body.args)
+        try: tid = await svc().submit(body.task_name.strip(), body.args,body.kwargs)
         except (ValueError, TaskValidationError) as e: raise HTTPException(422, str(e))
         except StorageError as e: raise HTTPException(500, str(e))
         return await svc().task(tid)
