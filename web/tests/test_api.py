@@ -68,3 +68,71 @@ def test_restart_recovery_respects_state_machine(tmp_path):
         assert b["status"] == "FAILED" and "while QUEUED" in b["error"]
         assert cc["status"] == "COMPLETED" and d["status"] == "WEIRD"  # terminal and unknown rows untouched
         assert c.get("/api/dashboard/stats").json()["failed"] == 2
+    
+def test_keyword_argument_execution_and_validation(tmp_path):
+    with make(tmp_path) as c:
+
+        # Test successful keyword argument execution
+        response = c.post(
+            "/api/tasks",
+            json={
+                "task_name": "wait_and_echo",
+                "args": [1],
+                "kwargs": {
+                    "message": "Hello MeshWeaver"
+                }
+            }
+        )
+
+        assert response.status_code == 202
+
+        task_id = response.json()["task_id"]
+        task = wait(c, task_id)
+
+        assert task["status"] == "COMPLETED"
+        assert task["result"] == "Hello MeshWeaver"
+        assert task["kwargs"] == {"message": "Hello MeshWeaver"}
+        assert legal(task["history"])
+
+        # Test invalid keyword argument type
+        invalid_type = c.post(
+            "/api/tasks",
+            json={
+                "task_name": "wait_and_echo",
+                "args": [1],
+                "kwargs": {
+                    "message": 123
+                }
+            }
+        )
+
+        assert invalid_type.status_code == 422
+
+        # Test unsupported keyword argument
+        invalid_key = c.post(
+            "/api/tasks",
+            json={
+                "task_name": "wait_and_echo",
+                "args": [1],
+                "kwargs": {
+                    "unknown": "value"
+                }
+            }
+        )
+
+        assert invalid_key.status_code == 422
+
+        # Test duplicate positional and keyword message
+        duplicate = c.post(
+            "/api/tasks",
+            json={
+                "task_name": "wait_and_echo",
+                "args": [1, "Hello"],
+                "kwargs": {
+                    "message": "World"
+                }
+            }
+        )
+
+        assert duplicate.status_code == 422
+
