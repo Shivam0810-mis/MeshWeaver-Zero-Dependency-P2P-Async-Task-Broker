@@ -248,5 +248,48 @@ class TestDatabase(unittest.TestCase):
             connection.close()
 
 
+    def test_multiple_peers_and_tasks_recover_after_database_restart(self):
+        self.db.add_peer("peer-1", "127.0.0.1", 5000)
+        self.db.add_peer("peer-2", "127.0.0.2", 5001)
+
+        self.db.add_task("task-queued", "calculation", '{"value": 10}')
+        self.db.add_task("task-assigned", "processing", '{"value": 20}')
+        self.db.add_task("task-completed", "calculation", '{"value": 30}')
+
+        self.db.update_task(
+            "task-assigned",
+            "assigned",
+            assigned_peer_id="peer-1"
+        )
+        self.db.update_task(
+            "task-completed",
+            "completed",
+            assigned_peer_id="peer-2",
+            result='{"answer": 60}'
+        )
+
+        restarted_db = Database(self.db.database_path)
+        restarted_db.initialize()
+
+        peers = restarted_db.get_all_peers()
+        tasks = restarted_db.get_all_tasks()
+
+        self.assertEqual(len(peers), 2)
+        self.assertIsNotNone(restarted_db.get_peer("peer-1"))
+        self.assertIsNotNone(restarted_db.get_peer("peer-2"))
+
+        self.assertEqual(len(tasks), 3)
+
+        queued = restarted_db.get_task("task-queued")
+        assigned = restarted_db.get_task("task-assigned")
+        completed = restarted_db.get_task("task-completed")
+
+        self.assertEqual(queued["status"], "pending")
+        self.assertEqual(assigned["status"], "assigned")
+        self.assertEqual(assigned["assigned_peer_id"], "peer-1")
+        self.assertEqual(completed["status"], "completed")
+        self.assertEqual(completed["assigned_peer_id"], "peer-2")
+        self.assertEqual(completed["result"], '{"answer": 60}')
+
 if __name__ == "__main__":
     unittest.main()
