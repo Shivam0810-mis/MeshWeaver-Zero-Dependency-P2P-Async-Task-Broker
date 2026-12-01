@@ -90,7 +90,8 @@ class TestBrokerIntegration(unittest.TestCase):
         class FailingDatabase:
             def add_task(self, **kwargs):
                 pass
-
+            def get_all_tasks(self):
+                return []
             def update_task(self, **kwargs):
                 raise RuntimeError("Simulated database failure")
 

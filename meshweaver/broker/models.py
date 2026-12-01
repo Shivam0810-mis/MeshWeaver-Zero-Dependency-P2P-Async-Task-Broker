@@ -104,6 +104,7 @@ class Task:
     args: Tuple[Any, ...] = field(default_factory=tuple)
     kwargs: Dict[str, Any] = field(default_factory=dict)
     max_attempts: int = 3
+    deadline_at: Optional[datetime] = None
 
     task_id: str = field(
         default_factory=lambda: str(uuid4()),
@@ -148,6 +149,22 @@ class Task:
             raise TaskValidationError("Task kwargs must be a dictionary.")
 
         self.updated_at = self.created_at
+
+        if self.deadline_at is not None:
+            if not isinstance(self.deadline_at, datetime):
+                raise TaskValidationError(
+                    "deadline_at must be a datetime or None."
+                )
+
+            if (
+                self.deadline_at.tzinfo is None
+                or self.deadline_at.utcoffset() is None
+            ):
+                raise TaskValidationError(
+                    "deadline_at must be timezone-aware."
+                )
+
+            self.deadline_at = self.deadline_at.astimezone(timezone.utc)
 
     @property
     def is_terminal(self) -> bool:
@@ -206,4 +223,9 @@ class Task:
             "attempt_count": self.attempt_count,
             "max_attempts": self.max_attempts,
             "last_error": self.last_error,
+            "deadline_at": (
+                self.deadline_at.isoformat()
+                if self.deadline_at is not None
+                else None
+            ),
         }
