@@ -344,8 +344,55 @@
 
 **Recovery limitations:**
 - SQLite records persist across database instances and restarts.
-- Automatic restoration of tasks into the broker's in-memory task registry and queue is not implemented in the inspected code.
-- In-flight task reconciliation and actual multi-peer network recovery are not established by these tests.
-- This evidence verifies database persistence, not complete broker process recovery.
+- Subsequent implementation update: Broker task restoration was added in later commits. The Broker now restores persisted tasks into its in-memory registry and re-enqueues QUEUED tasks during initialization. Overdue nonterminal tasks are marked EXPIRED.
+- Actual multi-peer network recovery is not established by these tests.
+- Broker-level restoration is implemented, but complete process recovery and in-flight task reconciliation are not established by the Day 18 tests.
 
-**Conclusion:** The focused database and broker-storage test suites passed after the Day 18 test addition. SQLite persistence behavior is verified for the tested scenarios. Automatic broker queue recovery remains an outstanding implementation gap.
+**Conclusion:** The focused database and broker-storage test suites passed after the Day 18 test addition. Later commits extended this work with broker task restoration. Queued-task restoration is implemented, while in-flight task reconciliation and actual multi-peer network recovery remain limitations.
+
+## 13. Day 19 - Multi-Peer System Test Evidence (27 November 2026)
+
+**Purpose:** Add an in-process system-test harness to verify broker task assignment across multiple peer snapshots, peer eligibility filtering and queue behavior when no eligible peer is available.
+
+**New test file:**
+- `tests/test_system.py`
+  - `test_multiple_tasks_assigned_across_multiple_peers`
+    - Verifies two tasks can be assigned to two different peers.
+    - Uses refreshed peer-load snapshots between assignments.
+    - Verifies assigned peer IDs are persisted in SQLite.
+  - `test_ineligible_peers_are_not_selected`
+    - Verifies offline, unhealthy and full peers are excluded.
+    - Verifies an eligible healthy peer is selected.
+  - `test_task_remains_queued_when_all_peers_are_ineligible`
+    - Verifies no assignment is returned when all candidate peers are ineligible.
+    - Verifies the task remains in the QUEUED state and pending queue.
+
+**Focused regression execution:**
+
+Command:
+`pytest tests/test_system.py tests/test_broker_scheduler.py tests/test_broker_integration.py tests/test_end_to_end.py -q`
+
+| Verification | Result | Status |
+|---|---:|---|
+| New system tests | 3/3 passed | PASS |
+| Combined focused regression suite | 16/16 passed | PASS |
+
+**Full project regression execution:**
+
+Command: `pytest -q`
+
+| Result | Count |
+|---|---:|
+| Tests passed | 106 |
+| Subtests passed | 9 |
+| Failures | 0 |
+| Execution time | 1.63 seconds |
+
+**Testing scope and limitations:**
+- The multi-peer harness uses in-process `PeerInfo` snapshots; it does not establish actual network communication between separate peer processes.
+- Peer load is manually refreshed between task assignments. Automatic load reservation or distributed capacity coordination is not verified.
+- Actual TCP communication, NDJSON transport, live peer discovery, heartbeat exchange and reconnect handling remain unverified.
+- Real distributed task execution and network-failure recovery are not established by this test evidence.
+- Completion of the networking work remains a dependency on the networking module/team contribution.
+
+**Conclusion:** The three new system tests and the focused regression suite passed. The complete project test suite also passed with 106 tests and 9 subtests. This verifies the tested broker-side multi-peer scheduling behavior using simulated peer snapshots, not a complete live P2P system.
