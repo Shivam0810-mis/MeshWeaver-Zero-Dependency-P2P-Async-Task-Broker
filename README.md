@@ -1,33 +1,57 @@
 # MeshWeaver
 ## Zero-Dependency P2P Async Task Broker
 
-MeshWeaver is a Python-based asynchronous task brokering system developed to handle task distribution, peer management, scheduling, and worker execution using Python's built-in standard library.
+MeshWeaver is a Python-based asynchronous task brokering system designed to manage task registration, peer management, scheduling, task distribution, and worker execution. Its core functionality is built with Python's standard library, keeping the application lightweight and avoiding third-party runtime dependencies.
 
-The main goal of this project is to create a lightweight and modular task broker that supports SQLite-based data persistence and provides well-defined interfaces between its components.
+The project aims to provide a modular task broker with SQLite-based persistence and clearly defined interfaces between its components. These interfaces make it possible to develop, test, and integrate the broker, scheduler, dispatcher, worker, storage, and messaging components independently.
+
+## Table of Contents
+
+- [Project Objectives](#project-objectives)
+- [Technology Stack](#technology-stack)
+- [Project Structure](#project-structure)
+- [Team Responsibilities](#team-responsibilities)
+- [Implemented Components](#implemented-components)
+- [Installation](#installation)
+- [Running the Registration Demo](#running-the-registration-demo)
+- [Running Tests](#running-tests)
+- [Python Syntax Check](#python-syntax-check)
+- [Latest Verification Results](#latest-verification-results)
+- [Project Development Progress](#project-development-progress)
+- [Architecture and Networking Status](#architecture-and-networking-status)
+- [Configuration](#configuration)
+- [Documentation](#documentation)
+- [Development Workflow](#development-workflow)
 
 ## Project Objectives
 
-- Register, organize, and manage asynchronous tasks.
-- Maintain task queues and monitor their lifecycle.
-- Identify suitable peers through scheduling mechanisms.
-- Distribute tasks using a transport abstraction.
-- Run registered task handlers asynchronously.
-- Store peer and task records persistently using SQLite.
-- Exchange structured data through shared protocol models.
-- Implement structured logging and automated test coverage.
+MeshWeaver is being developed around the following objectives:
+
+- **Task registration and management:** Register, organize, and manage asynchronous tasks.
+- **Task lifecycle tracking:** Maintain task queues and monitor task states throughout their lifecycle.
+- **Peer selection:** Identify suitable peers through scheduling mechanisms.
+- **Task distribution:** Distribute tasks through a transport abstraction.
+- **Asynchronous execution:** Execute registered task handlers asynchronously.
+- **Persistent storage:** Store peer and task records in SQLite so that information can be retained across database restarts.
+- **Shared communication models:** Exchange structured data through common protocol models.
+- **Reliability and maintainability:** Provide structured logging and automated test coverage.
 
 ## Technology Stack
 
-- Python 3.11+
-- asyncio
-- SQLite
-- JSON
-- unittest
-- pytest (development and testing)
-- Python logging
-- Git and GitHub
+| Technology | Purpose |
+|---|---|
+| Python 3.11+ | Primary programming language |
+| `asyncio` | Asynchronous task execution and coordination |
+| SQLite | Persistent storage for task and peer records |
+| JSON | Configuration and structured data representation |
+| `unittest` | Main automated test framework |
+| `pytest` | Development and testing, including worker tests |
+| Python logging | Application logging |
+| Git and GitHub | Version control and team collaboration |
 
 ## Project Structure
+
+The repository is organized into separate packages and modules so that broker operations, worker execution, storage, configuration, shared models, and tests remain clearly separated.
 
 ```text
 MeshWeaver/
@@ -87,7 +111,21 @@ MeshWeaver/
 └── README.md
 ```
 
+### Main Directories at a Glance
+
+- `meshweaver/broker/` contains the broker, dispatcher, peer, queue, scheduler, model, and interface modules.
+- `meshweaver/config/` contains configuration-loading functionality.
+- `meshweaver/core/` contains common error-handling and logging configuration utilities.
+- `meshweaver/models/` contains shared enums and message definitions.
+- `meshweaver/storage/` contains database functionality.
+- `worker/` contains task-handler registration, execution, result handling, and worker tests.
+- `tests/` contains broker, storage, configuration, logging, peer, worker, and end-to-end test modules.
+- `docs/` contains additional technical documentation and project records.
+- The root-level demo scripts demonstrate registration, dispatching, queue behaviour, attempts, and scheduling.
+
 ## Team Responsibilities
+
+The project work is divided across four team members, with each member responsible for a specific area.
 
 | Member | Responsibility |
 |---|---|
@@ -98,106 +136,140 @@ MeshWeaver/
 
 ## Implemented Components
 
+The following sections describe the components and capabilities recorded as implemented in the current project documentation.
+
 ### 1. Broker
 
-- Provides task registration and input validation.
-- Supports task retrieval and status tracking.
-- Maintains an in-memory task queue.
-- Prevents duplicate submissions through submission-key deduplication.
-- Connects broker operations with scheduling and storage components.
+The Broker provides the main task-management entry point. Its responsibilities include:
+
+- Registering tasks and validating task inputs before accepting them.
+- Retrieving registered tasks and tracking their status.
+- Maintaining an in-memory task queue.
+- Preventing duplicate submissions through submission-key deduplication.
+- Connecting broker operations with scheduling and storage components.
 
 ### 2. Scheduler
 
-- Chooses peers according to their current workload.
-- Monitors peer health and availability.
-- Checks peer capacity and heartbeat freshness.
-- Provides consistent and deterministic peer selection.
+The Scheduler is responsible for selecting an appropriate peer for task execution. Its documented capabilities include:
+
+- Selecting peers according to their current workload.
+- Monitoring peer health and availability.
+- Checking peer capacity and heartbeat freshness.
+- Providing consistent and deterministic peer-selection behaviour.
 
 ### 3. Dispatcher
 
-- Coordinates task assignment and dispatch operations.
-- Processes task acknowledgements.
-- Tracks running and completed task states.
-- Handles rollback and task requeuing when dispatch operations fail.
+The Dispatcher coordinates task assignment and dispatch operations between the broker and the transport interface. Its responsibilities include:
+
+- Coordinating task assignment and dispatch.
+- Processing task acknowledgements.
+- Tracking tasks in running and completed states.
+- Rolling back and requeuing tasks when dispatch operations fail.
 
 ### 4. Worker
 
-- Supports registration of task handlers.
-- Executes both synchronous and asynchronous handlers.
-- Produces task execution results.
-- Manages errors and failures during task execution.
+The Worker handles the execution of registered task handlers. Its documented capabilities include:
+
+- Registering task handlers.
+- Executing both synchronous and asynchronous handlers.
+- Producing task-execution results.
+- Managing errors and failures that occur during task execution.
 
 ### 5. Storage
 
-- Creates and initializes the SQLite database.
-- Maintains database migration information.
-- Stores peer details and task records.
-- Supports task status modification.
-- Retains persisted information across database restarts.
+The Storage component provides SQLite-based persistence. Its responsibilities include:
+
+- Creating and initializing the SQLite database.
+- Maintaining database migration information.
+- Storing peer details and task records.
+- Supporting task-status modifications.
+- Retaining persisted information across database restarts.
 
 ### 6. Configuration and Logging
 
-- Reads application settings from JSON configuration files.
-- Provides common error-handling classes.
-- Supports structured JSON-based logging.
-- Includes reusable logging configuration utilities.
+Configuration and logging utilities provide shared application-level support:
+
+- Reading application settings from JSON configuration files.
+- Providing common error-handling classes.
+- Supporting structured, JSON-based logging.
+- Providing reusable logging configuration utilities.
 
 ### 7. Shared Models
 
-- Defines message structures and message types.
-- Provides common peer and task data models.
-- Establishes shared interfaces and communication protocols.
+Shared models establish common data structures and contracts across the application:
+
+- Defining message structures and message types.
+- Providing common peer and task data models.
+- Establishing shared interfaces and communication protocols.
 
 ## Installation
 
-The project requires Python version 3.11 or above.
+### Requirements
 
-Its core functionality is implemented using Python's standard library, so no additional third-party runtime packages are required.
+- Python **3.11 or above**.
+- Git, if you are cloning the repository.
 
-Clone the repository and open the project directory to begin working with the application.
+MeshWeaver's core functionality uses Python's standard library. Therefore, no additional third-party packages are required to run the core application.
+
+### Get the Source Code
+
+Clone the repository using its GitHub repository URL, then open the project directory:
+
+```bash
+git clone <repository-url>
+cd MeshWeaver
+```
+
+Replace `<repository-url>` with the actual URL of the project repository.
 
 ## Running the Registration Demo
 
-Execute the following command:
+From the project root directory, run:
 
 ```powershell
 python demo_registration.py
 ```
 
-Expected output includes:
+The documented expected output is:
 
 ```text
 Task registered successfully
 All registration checks passed.
 ```
 
-This demonstration checks the task registration process, automatic task ID generation, task retrieval, and basic validation functionality.
+This demo checks the task-registration flow, including automatic task ID generation, task retrieval, and basic input-validation functionality.
 
 ## Running Tests
 
-### Complete unittest suite
+The project includes a complete `unittest` suite, worker-specific tests, and an integration smoke test.
 
-Run the following command to execute all tests:
+### 1. Run the Complete `unittest` Suite
+
+Run the following command from the project root:
 
 ```powershell
 python -m unittest discover -s tests -v
 ```
 
-### Worker tests
+This discovers and executes the tests under the `tests/` directory, displaying each test result in verbose mode.
 
-If pytest is not installed, install the required testing packages:
+### 2. Run the Worker Tests
+
+The worker test file can be executed with `pytest`. If `pytest` is not already installed, install the required testing packages:
 
 ```powershell
 python -m pip install pytest pytest-asyncio
 ```
 
-Execute the worker test file using:
+Then run:
 
 ```powershell
 python -m pytest worker/test_worker.py -v
 ```
 
-### Integration smoke test
+### 3. Run the Integration Smoke Test
+
+To execute the integration smoke test separately, use:
 
 ```powershell
 python -m unittest tests.test_integration_smoke -v
@@ -205,50 +277,60 @@ python -m unittest tests.test_integration_smoke -v
 
 ## Python Syntax Check
 
-Use the following command to compile the project modules and check for Python syntax errors:
+Python's built-in `compileall` module can be used to compile the project modules and check for Python syntax errors.
+
+Run:
 
 ```powershell
 python -m compileall meshweaver tests worker
 ```
 
+A successful run checks the Python files in the `meshweaver`, `tests`, and `worker` directories for syntax and compilation issues.
+
 ## Latest Verification Results
 
-The most recent confirmed full regression test execution took place on 28 November 2026.
+The latest confirmed full regression-test execution recorded in this README took place on **28 November 2026**.
 
 | Verification | Result |
 |---|---:|
-| Complete unittest suite | 79/79 passed |
-| Execution time | 2.626 seconds |
+| Complete `unittest` suite | **79/79 passed** |
+| Execution time | **2.626 seconds** |
 
-The Day 17 validation activities introduced additional test coverage for malformed task payloads, task expiry conditions, and invalid execution results.
+The Day 17 validation activities added further test coverage for:
 
-These changes were successfully committed under the following commit:
+- Malformed task payloads.
+- Task-expiry conditions.
+- Invalid execution results.
 
-`33cfa2e test: add day 17 expiry and dispatcher validation coverage`
+These changes were successfully committed with the following details:
 
-Branch: `feature/member-4-integration`
+| Item | Recorded Value |
+|---|---|
+| Commit | `33cfa2e test: add day 17 expiry and dispatcher validation coverage` |
+| Branch | `feature/member-4-integration` |
 
 ### Earlier Day 14 Verification
 
-The following test results were documented during the Day 14 mid-review preparation:
+The following results were documented during preparation for the Day 14 mid-review. They are retained here as historical verification evidence and should not be confused with the latest results above.
 
 | Verification | Result |
 |---|---:|
 | Registration demo | Passed |
 | Integration smoke test | 1/1 passed |
-| Complete unittest suite | 77/77 passed |
-| Worker pytest suite | 15/15 passed |
+| Complete `unittest` suite | 77/77 passed |
+| Worker `pytest` suite | 15/15 passed |
 | Compile check | Passed |
 
-These results represent previous verification activities and are maintained as historical project evidence rather than the latest test results.
+These are earlier results from a previous verification stage. The 79/79 full-suite result dated 28 November 2026 is the latest confirmed full regression result recorded in this document.
 
 ## Project Development Progress
 
-MeshWeaver follows a 30-day development schedule divided into four implementation phases.
+MeshWeaver follows a **30-day development schedule** organized into four implementation phases. The focus areas and status recorded for each week are outlined below.
 
 ### Week 1 – Foundation (9–15 November 2026)
 
-Focus areas:
+**Focus Areas:**
+
 - Establishing the initial project architecture and package structure.
 - Defining shared models and protocol contracts.
 - Setting up the initial SQLite database.
@@ -257,17 +339,19 @@ Focus areas:
 
 ### Week 2 – Core Integration (16–22 November 2026)
 
-Focus areas:
-- Connecting Broker, Worker, and Storage components.
-- Testing task lifecycle management and data persistence.
+**Focus Areas:**
+
+- Connecting the Broker, Worker, and Storage components.
+- Testing task-lifecycle management and data persistence.
 - Conducting integration tests and regression checks.
 - Preparing mid-review documentation and demonstrations.
 - Updating the README and other technical documentation.
 
 ### Week 3 – Reliability (23–29 November 2026)
 
-Planned focus areas:
-- Testing peer failure scenarios and reconnection behaviour.
+**Planned Focus Areas:**
+
+- Testing peer-failure scenarios and reconnection behaviour.
 - Verifying task retries, deadlines, and deduplication.
 - Handling invalid payloads and execution results.
 - Testing SQLite persistence and recovery.
@@ -276,58 +360,81 @@ Planned focus areas:
 
 ### Week 4 – Final Integration (30 November–8 December 2026)
 
-Planned focus areas:
+**Planned Focus Areas:**
+
 - Bringing all application components together.
-- Improving CLI functionality and application lifecycle management.
+- Improving CLI functionality and application-lifecycle management.
 - Executing complete system regression tests.
 - Testing installation in a clean environment.
 - Completing final documentation and demonstration preparation.
 
-**Development Status:** Week 1 and Week 2 activities have been completed according to the current project progress report. Day 17 reliability validation has also been completed and committed as `33cfa2e`. The remaining Week 3 activities (Days 18–20), including persistence recovery, multi-peer testing, and documentation and regression improvements, have not yet been confirmed as completed.
+### Development Status
 
-Any planned functionality will only be treated as implemented after its source code and relevant test results have been verified.
+According to the current project progress report:
+
+- Week 1 and Week 2 activities have been completed.
+- Day 17 reliability validation has also been completed and committed as `33cfa2e`.
+- The remaining Week 3 activities (Days 18–20), including persistence recovery, multi-peer testing, and documentation and regression improvements, have **not yet been confirmed as completed**.
+
+A planned activity is not treated as an implemented feature merely because it appears in the schedule. Functionality is considered implemented only after the relevant source code and test results have been verified.
 
 ## Architecture and Networking Status
 
-MeshWeaver is organized into separate modules for broker operations, scheduling, dispatching, worker execution, storage, configuration, and shared messaging.
+MeshWeaver is divided into modules for broker operations, scheduling, dispatching, worker execution, storage, configuration, and shared messaging. This modular structure provides separate responsibilities and defined interfaces between the main parts of the application.
 
-The dispatcher currently follows a transport protocol abstraction. This establishes a communication interface between components but does not independently confirm that a complete TCP networking implementation is available.
+### Transport Abstraction and TCP Networking
 
-Real multi-node TCP communication and distributed task execution remain separate integration requirements until they have been successfully verified through end-to-end testing.
+The Dispatcher currently follows a **transport protocol abstraction**. This provides a communication interface between components; however, the presence of this abstraction does not, by itself, confirm that a complete TCP networking implementation is available.
 
-The current submission deduplication mechanism and dispatcher reservations operate locally within an individual Broker instance. The project does not claim distributed exactly-once task execution.
+Real multi-node TCP communication and distributed task execution remain separate integration requirements. They should only be considered verified after successful end-to-end testing.
 
-Configuration
+### Deduplication and Execution Guarantees
+
+The current submission-deduplication mechanism and dispatcher reservations operate locally within an individual Broker instance.
+
+Consequently, the project does **not** claim distributed exactly-once task execution. Local duplicate-submission handling should not be interpreted as a guarantee that a task can execute exactly once across a distributed network of nodes.
+
+## Configuration
 
 The default application configuration is stored at:
 
+```text
 meshweaver/config/default_config.json
+```
 
-The configuration loading module is available at:
+The configuration-loading module is located at:
 
+```text
 meshweaver/config/loader.py
+```
 
-Example usage:
+### Example Usage
 
+```python
 from meshweaver.config.loader import load_config
 
 config = load_config()
 print(config)
+```
 
-Documentation
+Calling `load_config()` loads the application configuration, which can then be accessed through the returned `config` object.
 
-Additional technical information, development records, and mid-review testing evidence are organized within the project's docs/ directory.
+## Documentation
 
-Development Workflow
+Additional technical information, development records, and mid-review testing evidence are organized in the project's `docs/` directory.
 
-Every team member contributes through their assigned Git branch.
+The documentation is intended to complement this README with more detailed implementation notes, development records, and verification evidence.
 
-Project changes are coordinated and integrated using Git and GitHub.
+## Development Workflow
 
-Pull requests provide a process for reviewing and integrating contributions.
+MeshWeaver is developed collaboratively using Git and GitHub. The team's workflow includes the following practices:
 
-Automated testing is used to check component functionality and reliability.
+1. **Branch-based contributions:** Every team member contributes through their assigned Git branch.
+2. **Coordinated integration:** Project changes are coordinated and integrated using Git and GitHub.
+3. **Pull-request review:** Pull requests provide a process for reviewing contributions before they are integrated.
+4. **Automated verification:** Automated tests are used to check component functionality and reliability.
+5. **Maintained documentation:** Technical documentation is updated throughout development to reflect project progress and implementation details.
 
-Technical documentation is maintained and updated throughout development.
+---
 
-MeshWeaver – Zero-Dependency P2P Async Task Broker
+**MeshWeaver – Zero-Dependency P2P Async Task Broker**
