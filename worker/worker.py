@@ -5,12 +5,26 @@ from worker.result import WorkerResult
 
 class Worker:
 
-    def __init__(self, max_concurrency=2, task_timeout=5):
+    def __init__(
+        self,
+        max_concurrency=2,
+        task_timeout=5,
+        max_queue_size=10
+    ):
+        if not isinstance(max_concurrency, int) or isinstance(max_concurrency, bool) or max_concurrency <= 0:
+            raise ValueError("max_concurrency must be a positive integer")
+
+        if not isinstance(max_queue_size, int) or isinstance(max_queue_size, bool) or max_queue_size <= 0:
+            raise ValueError("max_queue_size must be a positive integer")
+
         self.handlers = {}
-        self.task_queue = asyncio.Queue()
+
+        # Bounded queue: limits the number of waiting tasks
+        self.task_queue = asyncio.Queue(maxsize=max_queue_size)
+
         self.results = []
 
-        # Limit simultaneous task execution
+        # Limits simultaneous task execution
         self.semaphore = asyncio.Semaphore(max_concurrency)
 
         # Maximum execution time for each task
@@ -40,7 +54,6 @@ class Worker:
         function = self.handlers[task_name]
         return function(*args)
 
-
     async def execute_async(self, task_name, *args, **kwargs):
         self.validate_task_name(task_name)
 
@@ -59,7 +72,6 @@ class Worker:
             run_handler(),
             timeout=self.task_timeout
         )
-
 
     def validate_task_payload(self, task):
         if not isinstance(task, dict):
@@ -80,8 +92,6 @@ class Worker:
 
         if not isinstance(kwargs, dict):
             raise TypeError("Task keyword arguments must be a dictionary")
-
-
 
     async def dispatch(self, task):
         task_name = "unknown"
@@ -128,19 +138,36 @@ class Worker:
                 assignment_id=assignment_id
             )
 
-
     async def receive_task(self, task):
+        # Waits when the bounded queue is full.
+        # The task is not silently discarded.
         await self.task_queue.put(task)
 
     async def process_task(self, task):
         try:
-            async with self.semaphore:
-                result = await self.dispatch(task)
-                self.results.append(result)
+            result = await self.dispatch(task)
+            self.results.append(result)
+
         finally:
+            # Mark this queue item as completed
             self.task_queue.task_done()
+
+            # Release execution capacity for another task
+            self.semaphore.release()
 
     async def run(self):
         while True:
-            task = await self.task_queue.get()
+            # Reserve execution capacity before taking another task.
+            # This prevents unlimited background tasks from accumulating.
+            await self.semaphore.acquire()
+
+            try:
+                task = await self.task_queue.get()
+
+            except BaseException:
+                # Avoid leaking a semaphore permit if run is cancelled
+                # while waiting for a task.
+                self.semaphore.release()
+                raise
+
             asyncio.create_task(self.process_task(task))

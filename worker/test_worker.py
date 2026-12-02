@@ -421,5 +421,69 @@ async def test_worker_preserves_identifiers_on_failure():
     assert result.assignment_id == "ASSIGN503"
     assert "ZeroDivisionError" in result.error
 
+@pytest.mark.asyncio
+async def test_worker_queue_has_maximum_capacity():
+    worker = Worker(
+        max_concurrency=1,
+        max_queue_size=2
+    )
+
+    assert worker.task_queue.maxsize == 2
+
+
+@pytest.mark.asyncio
+async def test_worker_applies_backpressure_when_queue_is_full():
+    worker = Worker(
+        max_concurrency=1,
+        max_queue_size=1
+    )
+
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def slow_task():
+        started.set()
+        await release.wait()
+        return "completed"
+
+    worker.register_handler("slow", slow_task)
+
+    runner = asyncio.create_task(worker.run())
+
+    task = {"task_name": "slow", "args": []}
+
+    # First task starts executing.
+    await worker.receive_task(task)
+    await started.wait()
+
+    # Second task occupies the single waiting queue slot.
+    await worker.receive_task(task)
+
+    # Third submission must wait because the queue is full.
+    third_submission = asyncio.create_task(
+        worker.receive_task(task)
+    )
+
+    await asyncio.sleep(0.05)
+
+    assert not third_submission.done()
+    assert worker.task_queue.qsize() == 1
+
+    # Allow the first task to finish.
+    release.set()
+
+    await third_submission
+
+    await worker.task_queue.join()
+
+    runner.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await runner
+
+    assert len(worker.results) == 3
+    assert all(result.success for result in worker.results)
+
+
 
 
