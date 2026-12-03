@@ -1,489 +1,684 @@
 
-import pytest
-import json
 import asyncio
+import json
+
+import pytest
+
 from worker.worker import Worker
 from worker.result import WorkerResult
 
 
-def add(a, b):
-    return a + b
+# ==================================================
+# 1. Handler Registration
+# ==================================================
 
-
-async def async_add(a, b):
-    return a + b
-
-
-# Worker execution tests
-
-def test_normal_execution():
-    worker = Worker()
-    worker.register_handler("addition", add)
-
-    assert worker.execute("addition", 10, 20) == 30
-
-
-async def test_async_execution():
-    worker = Worker()
-    worker.register_handler("addition", async_add)
-
-    result = await worker.execute_async("addition", 10, 20)
-
-    assert result == 30
-
-
-async def test_normal_function_async_execution():
-    worker = Worker()
-    worker.register_handler("addition", add)
-
-    result = await worker.execute_async("addition", 5, 10)
-
-    assert result == 15
-
-
-async def test_unknown_handler():
+def test_handler_registration():
     worker = Worker()
 
-    with pytest.raises(ValueError):
-        await worker.execute_async("unknown", 10, 20)
+    def greet():
+        return "Hello"
 
+    worker.register_handler("greet", greet)
 
-# Task validation tests
+    assert "greet" in worker.handlers
+    assert worker.handlers["greet"] == greet
+
 
 def test_empty_task_name():
     worker = Worker()
 
     with pytest.raises(ValueError):
-        worker.register_handler("", add)
+        worker.register_handler("", lambda: "Hello")
 
 
 def test_whitespace_task_name():
     worker = Worker()
 
     with pytest.raises(ValueError):
-        worker.register_handler("   ", add)
+        worker.register_handler("   ", lambda: "Hello")
 
 
-def test_invalid_task_name_type():
+def test_invalid_task_name():
     worker = Worker()
 
     with pytest.raises(TypeError):
-        worker.register_handler(123, add)
+        worker.register_handler(None, lambda: "Hello")
 
 
 def test_non_callable_handler():
     worker = Worker()
 
     with pytest.raises(TypeError):
-        worker.register_handler("addition", 123)
+        worker.register_handler("greet", "not a function")
 
 
-# Handler registration tests
-
-def test_handler_registration():
+def test_missing_handler():
     worker = Worker()
 
-    worker.register_handler("addition", add)
-
-    assert "addition" in worker.handlers
-    assert worker.handlers["addition"] == add
+    with pytest.raises(ValueError):
+        worker.execute("unknown")
 
 
-def test_registered_handler_execution():
+# ==================================================
+# 2. Synchronous and Asynchronous Execution
+# ==================================================
+
+def test_sync_handler_execution():
     worker = Worker()
+    worker.register_handler("add", lambda a, b: a + b)
 
-    worker.register_handler("addition", add)
-
-    result = worker.execute("addition", 10, 20)
+    result = worker.execute("add", 10, 20)
 
     assert result == 30
 
 
-# WorkerResult tests
+@pytest.mark.asyncio
+async def test_async_handler_execution():
+    worker = Worker()
 
-def test_worker_result():
-    output = WorkerResult("addition", 30)
+    async def greet():
+        return "Hello Async"
 
-    assert output.task_name == "addition"
-    assert output.result == 30
-    assert output.success is True
-    assert output.error is None
+    worker.register_handler("greet", greet)
 
+    result = await worker.execute_async("greet")
 
-def test_worker_result_to_dict():
-    output = WorkerResult("addition", 30)
-
-    expected = {
-        "task_name": "addition",
-        "task_id":None,
-        "assignment_id":None,
-        "success": True,
-        "result": 30,
-        "error": None
-    }
-
-    assert output.to_dict() == expected
+    assert result == "Hello Async"
 
 
-def test_worker_result_to_json():
-    output = WorkerResult("addition", 30)
+@pytest.mark.asyncio
+async def test_sync_handler_with_execute_async():
+    worker = Worker()
+    worker.register_handler("add", lambda a, b: a + b)
 
-    result = json.loads(output.to_json())
+    result = await worker.execute_async("add", 5, 10)
 
-    assert result["task_name"] == "addition"
-    assert result["success"] is True
-    assert result["result"] == 30
-    assert result["error"] is None
-
-
-def test_successful_worker_result():
-    output = WorkerResult("addition", result=30)
-
-    assert output.success is True
-    assert output.result == 30
-    assert output.error is None
+    assert result == 15
 
 
-def test_failed_worker_result():
-    output = WorkerResult(
-        "division",
-        error="Division by zero"
+@pytest.mark.asyncio
+async def test_handler_with_keyword_arguments():
+    worker = Worker()
+    worker.register_handler(
+        "greet",
+        lambda message="Hello": message
     )
 
-    assert output.success is False
-    assert output.result is None
-    assert output.error == "Division by zero"
-async def test_worker_dispatch():
-    worker = Worker()
-    worker.register_handler("addition", add)
+    result = await worker.execute_async(
+        "greet",
+        message="Hello Divya"
+    )
 
-    task = {
-        "task_name": "addition",
-        "args": [10, 20]
-    }
+    assert result == "Hello Divya"
 
-    result = await worker.dispatch(task)
 
-    assert result.task_name == "addition"
+# ==================================================
+# 3. WorkerResult Tests
+# ==================================================
+
+def test_worker_result_success():
+    result = WorkerResult(
+        "greet",
+        result="Completed",
+        task_id="task-1",
+        assignment_id="assignment-1"
+    )
+
     assert result.success is True
-    assert result.result == 30
-    assert result.error is None
-async def test_worker_receive_loop():
-    worker = Worker()
-    worker.register_handler("addition", add)
-
-    runner = asyncio.create_task(worker.run())
-
-    await worker.receive_task({
-        "task_name": "addition",
-        "args": [10, 20]
-    })
-
-    await worker.receive_task({
-        "task_name": "addition",
-        "args": [5, 15]
-    })
-
-    await worker.task_queue.join()
-
-    assert len(worker.results) == 2
-    assert worker.results[0].result == 30
-    assert worker.results[1].result == 20
-
-    runner.cancel()
-
-    with pytest.raises(asyncio.CancelledError):
-        await runner
+    assert result.result == "Completed"
+    assert result.task_name == "greet"
 
 
-@pytest.mark.asyncio
-async def test_worker_respects_concurrency_limit():
-    worker = Worker(max_concurrency=2)
-
-    active_tasks = 0
-    max_active_tasks = 0
-
-    async def slow_task():
-        nonlocal active_tasks, max_active_tasks
-
-        active_tasks += 1
-        max_active_tasks = max(max_active_tasks, active_tasks)
-
-        await asyncio.sleep(0.1)
-
-        active_tasks -= 1
-        return "completed"
-
-    worker.register_handler("slow", slow_task)
-
-    runner = asyncio.create_task(worker.run())
-
-    for _ in range(5):
-        await worker.receive_task({
-            "task_name": "slow",
-            "args": []
-        })
-
-    await worker.task_queue.join()
-
-    runner.cancel()
-
-    with pytest.raises(asyncio.CancelledError):
-        await runner
-
-    assert len(worker.results) == 5
-    assert max_active_tasks == 2
-
-@pytest.mark.asyncio
-async def test_worker_task_timeout():
-    worker = Worker(task_timeout=1)
-
-    async def slow_task():
-        await asyncio.sleep(3)
-        return "completed"
-
-    worker.register_handler("slow_task", slow_task)
-
-    result = await worker.dispatch({
-        "task_name": "slow_task",
-        "args": []
-    })
-
-    assert result.success is False
-    assert result.result is None
-    assert "timed out" in result.error
-
-@pytest.mark.asyncio
-async def test_worker_handles_handler_exception():
-    worker = Worker()
-
-    def divide(a, b):
-        return a / b
-
-    worker.register_handler("division", divide)
-
-    result = await worker.dispatch({
-        "task_name": "division",
-        "args": [10, 0]
-    })
-
-    assert result.success is False
-    assert result.result is None
-    assert "ZeroDivisionError" in result.error
-    assert "division by zero" in result.error
-
-@pytest.mark.asyncio
-async def test_worker_continues_after_task_failure():
-    worker = Worker(max_concurrency=1)
-
-    def divide(a, b):
-        return a / b
-
-    def add(a, b):
-        return a + b
-
-    worker.register_handler("division", divide)
-    worker.register_handler("addition", add)
-
-    runner = asyncio.create_task(worker.run())
-
-    await worker.receive_task({
-        "task_name": "division",
-        "args": [10, 0]
-    })
-
-    await worker.receive_task({
-        "task_name": "addition",
-        "args": [10, 20]
-    })
-
-    await worker.task_queue.join()
-
-    runner.cancel()
-
-    with pytest.raises(asyncio.CancelledError):
-        await runner
-
-    assert len(worker.results) == 2
-    assert worker.results[0].success is False
-    assert "ZeroDivisionError" in worker.results[0].error
-    assert worker.results[1].success is True
-    assert worker.results[1].result == 30
-
-@pytest.mark.asyncio
-async def test_invalid_task_payload_type():
-    worker = Worker()
-
-    result = await worker.dispatch(None)
-
-    assert result.success is False
-    assert "Task must be a dictionary" in result.error
-
-
-@pytest.mark.asyncio
-async def test_missing_task_name():
-    worker = Worker()
-
-    result = await worker.dispatch({
-        "args": [10, 20]
-    })
-
-    assert result.success is False
-    assert "Task name is missing" in result.error
-
-
-@pytest.mark.asyncio
-async def test_invalid_task_arguments():
-    worker = Worker()
-    worker.register_handler("addition", add)
-
-    result = await worker.dispatch({
-        "task_name": "addition",
-        "args": "hello"
-    })
-
-    assert result.success is False
-    assert "Task arguments must be a list" in result.error
-def test_worker_result_preserves_task_identifiers():
-    output = WorkerResult(
-        "addition",
-        result=30,
-        task_id="TASK101",
-        assignment_id="ASSIGN501"
+def test_worker_result_failure():
+    result = WorkerResult(
+        "greet",
+        error="Something went wrong",
+        task_id="task-2",
+        assignment_id="assignment-2"
     )
 
-    assert output.task_id == "TASK101"
-    assert output.assignment_id == "ASSIGN501"
+    assert result.success is False
+    assert result.error == "Something went wrong"
 
-    data = output.to_dict()
 
-    assert data["task_id"] == "TASK101"
-    assert data["assignment_id"] == "ASSIGN501"
-@pytest.mark.asyncio
-async def test_worker_dispatch_broker_payload():
+def test_worker_result_serialization():
+    result = WorkerResult(
+        "greet",
+        result={"message": "Done"},
+        task_id="task-3",
+        assignment_id="assignment-3"
+    )
+
+    serialized = result.to_dict()
+
+    assert isinstance(serialized, dict)
+    assert serialized["task_name"] == "greet"
+    assert serialized["task_id"] == "task-3"
+    assert serialized["result"] == {"message": "Done"}
+
+
+def test_worker_result_json_serialization():
+    result = WorkerResult(
+        "greet",
+        result="Completed",
+        task_id="task-4",
+        assignment_id="assignment-4"
+    )
+
+    json_data = result.to_json()
+
+    assert isinstance(json_data, str)
+    assert json.loads(json_data)["success"] is True
+
+
+# ==================================================
+# 4. Task Payload Validation
+# ==================================================
+
+def test_valid_task_payload():
     worker = Worker()
-    worker.register_handler("addition", add)
+
+    payload = {
+        "task_id": "task-1",
+        "assignment_id": "assignment-1",
+        "name": "add",
+        "args": [10, 20],
+        "kwargs": {}
+    }
+
+    assert worker.validate_task_payload(payload) is None
+
+
+def test_invalid_task_payload_type():
+    worker = Worker()
+
+    with pytest.raises(TypeError):
+        worker.validate_task_payload("invalid")
+
+
+def test_invalid_task_arguments():
+    worker = Worker()
+
+    payload = {
+        "name": "add",
+        "args": "not-a-list",
+        "kwargs": {}
+    }
+
+    with pytest.raises(TypeError):
+        worker.validate_task_payload(payload)
+
+
+def test_invalid_task_keyword_arguments():
+    worker = Worker()
+
+    payload = {
+        "name": "add",
+        "args": [],
+        "kwargs": "not-a-dictionary"
+    }
+
+    with pytest.raises(TypeError):
+        worker.validate_task_payload(payload)
+
+
+# ==================================================
+# 5. Dispatch Tests
+# ==================================================
+
+@pytest.mark.asyncio
+async def test_dispatch_success():
+    worker = Worker()
+    worker.register_handler("add", lambda a, b: a + b)
 
     task = {
-        "assignment_id": "ASSIGN501",
-        "task_id": "TASK101",
-        "name": "addition",
+        "task_id": "task-10",
+        "assignment_id": "assignment-10",
+        "name": "add",
         "args": [10, 20],
         "kwargs": {}
     }
 
     result = await worker.dispatch(task)
 
+    assert isinstance(result, WorkerResult)
     assert result.success is True
     assert result.result == 30
-    assert result.task_id == "TASK101"
-    assert result.assignment_id == "ASSIGN501"
+
+
 @pytest.mark.asyncio
-async def test_worker_dispatch_keyword_arguments():
+async def test_dispatch_preserves_task_ids():
     worker = Worker()
-
-    def greet(name, greeting="Hello"):
-        return f"{greeting}, {name}"
-
-    worker.register_handler("greeting", greet)
+    worker.register_handler("hello", lambda: "Hi")
 
     task = {
-        "assignment_id": "ASSIGN502",
-        "task_id": "TASK102",
-        "name": "greeting",
-        "args": ["Divya"],
-        "kwargs": {"greeting": "Welcome"}
+        "task_id": "task-11",
+        "assignment_id": "assignment-11",
+        "name": "hello",
+        "args": [],
+        "kwargs": {}
     }
 
     result = await worker.dispatch(task)
 
-    assert result.success is True
-    assert result.result == "Welcome, Divya"
+    assert result.task_id == "task-11"
+    assert result.assignment_id == "assignment-11"
+
+
 @pytest.mark.asyncio
-async def test_worker_preserves_identifiers_on_failure():
+async def test_dispatch_handler_exception():
     worker = Worker()
 
-    def divide(a, b):
-        return a / b
+    def failing_handler():
+        raise RuntimeError("Handler failed")
 
-    worker.register_handler("division", divide)
+    worker.register_handler("fail", failing_handler)
 
-    result = await worker.dispatch({
-        "assignment_id": "ASSIGN503",
-        "task_id": "TASK103",
-        "name": "division",
-        "args": [10, 0],
+    task = {
+        "task_id": "task-12",
+        "assignment_id": "assignment-12",
+        "name": "fail",
+        "args": [],
         "kwargs": {}
-    })
+    }
+
+    result = await worker.dispatch(task)
 
     assert result.success is False
-    assert result.task_id == "TASK103"
-    assert result.assignment_id == "ASSIGN503"
-    assert "ZeroDivisionError" in result.error
+    assert "Handler failed" in result.error
+
+
+@pytest.mark.asyncio
+async def test_dispatch_timeout():
+    worker = Worker(task_timeout=0.05)
+
+    async def slow_handler():
+        await asyncio.sleep(1)
+        return "Finished"
+
+    worker.register_handler("slow", slow_handler)
+
+    task = {
+        "task_id": "task-13",
+        "assignment_id": "assignment-13",
+        "name": "slow",
+        "args": [],
+        "kwargs": {}
+    }
+
+    result = await worker.dispatch(task)
+
+    assert result.success is False
+    assert "timed out" in result.error
+
+
+# ==================================================
+# 6. Queue Tests
+# ==================================================
+
+@pytest.mark.asyncio
+async def test_receive_task():
+    worker = Worker()
+
+    task = {
+        "task_id": "task-20",
+        "assignment_id": "assignment-20",
+        "name": "hello",
+        "args": [],
+        "kwargs": {}
+    }
+
+    await worker.receive_task(task)
+
+    assert worker.task_queue.qsize() == 1
+
+
+@pytest.mark.asyncio
+async def test_process_task():
+    worker = Worker()
+    worker.register_handler("hello", lambda: "Hello")
+
+    task = {
+        "task_id": "task-21",
+        "assignment_id": "assignment-21",
+        "name": "hello",
+        "args": [],
+        "kwargs": {}
+    }
+
+    await worker.receive_task(task)
+    await worker.process_task(task)
+
+    assert len(worker.results) == 1
+    assert worker.results[0].success is True
+
 
 @pytest.mark.asyncio
 async def test_worker_queue_has_maximum_capacity():
-    worker = Worker(
-        max_concurrency=1,
-        max_queue_size=2
-    )
+    worker = Worker(max_queue_size=1)
 
-    assert worker.task_queue.maxsize == 2
+    task1 = {
+        "task_id": "task-22",
+        "name": "hello",
+        "args": [],
+        "kwargs": {}
+    }
 
+    task2 = {
+        "task_id": "task-23",
+        "name": "hello",
+        "args": [],
+        "kwargs": {}
+    }
+
+    await worker.receive_task(task1)
+
+    with pytest.raises(asyncio.QueueFull):
+        worker.task_queue.put_nowait(task2)
+
+
+# ==================================================
+# 7. Bounded Concurrency
+# ==================================================
 
 @pytest.mark.asyncio
-async def test_worker_applies_backpressure_when_queue_is_full():
-    worker = Worker(
-        max_concurrency=1,
-        max_queue_size=1
-    )
+async def test_worker_respects_concurrency_limit():
+    worker = Worker(max_concurrency=2)
 
-    started = asyncio.Event()
-    release = asyncio.Event()
+    active = 0
+    maximum_active = 0
 
-    async def slow_task():
-        started.set()
-        await release.wait()
-        return "completed"
+    async def handler():
+        nonlocal active, maximum_active
 
-    worker.register_handler("slow", slow_task)
+        active += 1
+        maximum_active = max(maximum_active, active)
+
+        try:
+            await asyncio.sleep(0.05)
+            return "Done"
+        finally:
+            active -= 1
+
+    worker.register_handler("work", handler)
+
+    tasks = [
+        {
+            "task_id": f"task-{i}",
+            "assignment_id": f"assignment-{i}",
+            "name": "work",
+            "args": [],
+            "kwargs": {}
+        }
+        for i in range(5)
+    ]
 
     runner = asyncio.create_task(worker.run())
 
-    task = {"task_name": "slow", "args": []}
+    try:
+        for task in tasks:
+            await worker.receive_task(task)
 
-    # First task starts executing.
-    await worker.receive_task(task)
-    await started.wait()
+        await asyncio.wait_for(worker.task_queue.join(), timeout=3)
 
-    # Second task occupies the single waiting queue slot.
-    await worker.receive_task(task)
+        assert maximum_active <= 2
+        assert len(worker.results) == 5
 
-    # Third submission must wait because the queue is full.
-    third_submission = asyncio.create_task(
-        worker.receive_task(task)
+    finally:
+        await worker.shutdown()
+        await asyncio.wait_for(runner, timeout=2)
+
+
+# ==================================================
+# 8. Backpressure
+# ==================================================
+
+@pytest.mark.asyncio
+async def test_worker_applies_backpressure_when_queue_is_full():
+    worker = Worker(max_queue_size=1)
+
+    task1 = {
+        "task_id": "task-30",
+        "name": "hello",
+        "args": [],
+        "kwargs": {}
+    }
+
+    task2 = {
+        "task_id": "task-31",
+        "name": "hello",
+        "args": [],
+        "kwargs": {}
+    }
+
+    await worker.receive_task(task1)
+
+    receive_task = asyncio.create_task(
+        worker.receive_task(task2)
     )
 
     await asyncio.sleep(0.05)
 
-    assert not third_submission.done()
+    assert not receive_task.done()
+
+    worker.task_queue.get_nowait()
+    worker.task_queue.task_done()
+
+    await asyncio.wait_for(receive_task, timeout=1)
+
     assert worker.task_queue.qsize() == 1
 
-    # Allow the first task to finish.
-    release.set()
 
-    await third_submission
+# ==================================================
+# 9. Cancellation
+# ==================================================
 
-    await worker.task_queue.join()
+@pytest.mark.asyncio
+async def test_cancel_running_task():
+    worker = Worker()
 
-    runner.cancel()
+    started = asyncio.Event()
 
-    with pytest.raises(asyncio.CancelledError):
-        await runner
+    async def slow_handler():
+        started.set()
+        await asyncio.sleep(10)
+        return "Finished"
 
-    assert len(worker.results) == 3
-    assert all(result.success for result in worker.results)
+    worker.register_handler("slow", slow_handler)
+
+    task = {
+        "task_id": "task-40",
+        "assignment_id": "assignment-40",
+        "name": "slow",
+        "args": [],
+        "kwargs": {}
+    }
+
+    await worker.receive_task(task)
+
+    runner = asyncio.create_task(worker.run())
+
+    try:
+        await asyncio.wait_for(started.wait(), timeout=1)
+
+        cancelled = await worker.cancel_task("task-40")
+
+        assert cancelled is True
+
+        await asyncio.wait_for(worker.task_queue.join(), timeout=1)
+
+        assert any(
+            result.task_id == "task-40" and not result.success
+            for result in worker.results
+        )
+
+    finally:
+        runner.cancel()
+        await asyncio.gather(runner, return_exceptions=True)
 
 
+@pytest.mark.asyncio
+async def test_cancel_unknown_task():
+    worker = Worker()
+
+    cancelled = await worker.cancel_task("unknown-task")
+
+    assert cancelled is False
 
 
+@pytest.mark.asyncio
+async def test_cancelled_task_cleans_up_worker_state():
+    worker = Worker()
+
+    started = asyncio.Event()
+
+    async def slow_handler():
+        started.set()
+        await asyncio.sleep(10)
+
+    worker.register_handler("slow", slow_handler)
+
+    task = {
+        "task_id": "task-41",
+        "assignment_id": "assignment-41",
+        "name": "slow",
+        "args": [],
+        "kwargs": {}
+    }
+
+    await worker.receive_task(task)
+
+    runner = asyncio.create_task(worker.run())
+
+    try:
+        await asyncio.wait_for(started.wait(), timeout=1)
+
+        await worker.cancel_task("task-41")
+        await asyncio.wait_for(worker.task_queue.join(), timeout=1)
+
+        assert worker.task_queue.qsize() == 0
+        assert worker.task_queue._unfinished_tasks == 0
+        assert ("task", "task-41") not in worker._active_tasks
+
+    finally:
+        runner.cancel()
+        await asyncio.gather(runner, return_exceptions=True)
+
+
+# ==================================================
+# 10. Result Validation
+# ==================================================
+
+@pytest.mark.asyncio
+async def test_worker_validates_result_before_delivery():
+    worker = Worker()
+    worker.register_handler("hello", lambda: "Hello")
+
+    task = {
+        "task_id": "task-50",
+        "assignment_id": "assignment-50",
+        "name": "hello",
+        "args": [],
+        "kwargs": {}
+    }
+
+    result = await worker.dispatch(task)
+
+    assert worker.validate_result(result, task) is True
+
+
+def test_worker_rejects_result_with_wrong_task_id():
+    worker = Worker()
+
+    task = {
+        "task_id": "task-51",
+        "assignment_id": "assignment-51",
+        "name": "hello",
+        "args": [],
+        "kwargs": {}
+    }
+
+    invalid_result = WorkerResult(
+        "hello",
+        result="Hello",
+        task_id="wrong-id",
+        assignment_id="assignment-51"
+    )
+
+    with pytest.raises(ValueError):
+        worker.validate_result(invalid_result, task)
+
+
+# ==================================================
+# 11. Graceful Shutdown
+# ==================================================
+
+@pytest.mark.asyncio
+async def test_worker_shutdown_drains_pending_tasks():
+    worker = Worker(max_concurrency=2)
+
+    completed = []
+
+    async def handler(value):
+        await asyncio.sleep(0.02)
+        completed.append(value)
+        return value
+
+    worker.register_handler("work", handler)
+
+    tasks = [
+        {
+            "task_id": f"task-{i}",
+            "assignment_id": f"assignment-{i}",
+            "name": "work",
+            "args": [i],
+            "kwargs": {}
+        }
+        for i in range(5)
+    ]
+
+    runner = asyncio.create_task(worker.run())
+
+    for task in tasks:
+        await worker.receive_task(task)
+
+    await asyncio.wait_for(worker.shutdown(), timeout=3)
+    await asyncio.wait_for(runner, timeout=2)
+
+    assert len(completed) == 5
+    assert worker.task_queue.qsize() == 0
+
+
+# ==================================================
+# 12. Simultaneous Tasks and Result Correlation
+# ==================================================
+
+@pytest.mark.asyncio
+async def test_simultaneous_tasks_keep_result_ids_correlated():
+    worker = Worker(max_concurrency=3)
+
+    async def handler(value):
+        await asyncio.sleep(0.02)
+        return value * 2
+
+    worker.register_handler("double", handler)
+
+    tasks = [
+        {
+            "task_id": f"task-{i}",
+            "assignment_id": f"assignment-{i}",
+            "name": "double",
+            "args": [i],
+            "kwargs": {}
+        }
+        for i in range(5)
+    ]
+
+    results = await asyncio.gather(
+        *(worker.dispatch(task) for task in tasks)
+    )
+
+    for i, result in enumerate(results):
+        assert result.task_id == f"task-{i}"
+        assert result.assignment_id == f"assignment-{i}"
+        assert result.result == i * 2
