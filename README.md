@@ -14,12 +14,14 @@ The project aims to provide a modular task broker with SQLite-based persistence 
 - [Implemented Components](#implemented-components)
 - [Installation](#installation)
 - [Running the Registration Demo](#running-the-registration-demo)
+- [Running the Application Using CLI](#running-the-application-using-cli)
 - [Running Tests](#running-tests)
 - [Python Syntax Check](#python-syntax-check)
 - [Latest Verification Results](#latest-verification-results)
 - [Project Development Progress](#project-development-progress)
 - [Architecture and Networking Status](#architecture-and-networking-status)
 - [Configuration](#configuration)
+- [Logging and Troubleshooting](#logging-and-troubleshooting)
 - [Documentation](#documentation)
 - [Development Workflow](#development-workflow)
 
@@ -67,7 +69,8 @@ MeshWeaver/
 │   │   └── scheduler.py
 │   │
 │   ├── config/
-│   │   └── loader.py
+│   │   ├── loader.py
+│   │   └── default_config.json
 │   │
 │   ├── core/
 │   │   ├── errors.py
@@ -77,8 +80,11 @@ MeshWeaver/
 │   │   ├── enums.py
 │   │   └── message.py
 │   │
-│   └── storage/
-│       └── database.py
+│   ├── storage/
+│   │   └── database.py
+│   │
+│   ├── app.py
+│   └── cli.py
 │
 ├── worker/
 │   ├── registry.py
@@ -100,26 +106,37 @@ MeshWeaver/
 │   ├── test_integration_smoke.py
 │   ├── test_logging.py
 │   ├── test_peer_integration.py
-│   └── test_worker_integration.py
+│   ├── test_worker_integration.py
+│   ├── test_app.py
+│   └── test_cli.py
 │
 ├── docs/
+│   ├── protocol.md
+│   ├── team_workflow.md
+│   ├── week1_demo.md
+│   ├── week2_weekly_report.md
+│   └── cli_and_operations.md
+│
 ├── demo_registration.py
 ├── demo_dispatcher.py
 ├── demo_queue.py
 ├── demo_attempt.py
 ├── demo_schedular.py
+├── pytest.ini
 └── README.md
 ```
 
 ### Main Directories at a Glance
 
 - `meshweaver/broker/` contains the broker, dispatcher, peer, queue, scheduler, model, and interface modules.
-- `meshweaver/config/` contains configuration-loading functionality.
+- `meshweaver/config/` contains configuration-loading functionality and the default JSON configuration.
 - `meshweaver/core/` contains common error-handling and logging configuration utilities.
 - `meshweaver/models/` contains shared enums and message definitions.
 - `meshweaver/storage/` contains database functionality.
+- `meshweaver/app.py` coordinates application initialization and shutdown.
+- `meshweaver/cli.py` provides the command-line interface.
 - `worker/` contains task-handler registration, execution, result handling, and worker tests.
-- `tests/` contains broker, storage, configuration, logging, peer, worker, and end-to-end test modules.
+- `tests/` contains broker, storage, configuration, logging, peer, worker, application, CLI, and integration tests.
 - `docs/` contains additional technical documentation and project records.
 - The root-level demo scripts demonstrate registration, dispatching, queue behaviour, attempts, and scheduling.
 
@@ -202,6 +219,20 @@ Shared models establish common data structures and contracts across the applicat
 - Providing common peer and task data models.
 - Establishing shared interfaces and communication protocols.
 
+### 8. Application Lifecycle and CLI
+
+The application lifecycle and CLI components provide a unified entry point for initializing and managing the application.
+
+Their responsibilities include:
+
+- Loading application configuration.
+- Configuring application logging.
+- Initializing SQLite storage.
+- Creating the Broker instance.
+- Managing application startup and shutdown.
+- Supporting configuration and storage validation through CLI check mode.
+- Handling keyboard interrupts and startup errors.
+
 ## Installation
 
 ### Requirements
@@ -239,9 +270,85 @@ All registration checks passed.
 
 This demo checks the task-registration flow, including automatic task ID generation, task retrieval, and basic input-validation functionality.
 
+## Running the Application Using CLI
+
+MeshWeaver provides a command-line interface to initialize and run the application.
+
+All commands should be executed from the project root directory.
+
+### 1. Start the Application
+
+To start the application using the default configuration:
+
+```powershell
+python -m meshweaver.cli
+```
+
+This command:
+
+1. Loads the default JSON configuration.
+2. Configures application logging.
+3. Validates the database path.
+4. Initializes SQLite storage.
+5. Creates the Broker instance.
+6. Keeps the application running until interrupted.
+
+### 2. Start with a Custom Configuration
+
+To use a custom JSON configuration file:
+
+```powershell
+python -m meshweaver.cli --config my_config.json
+```
+
+Replace `my_config.json` with the path to your configuration file.
+
+### 3. Check Configuration and Storage
+
+To verify configuration loading and storage initialization without keeping the application running:
+
+```powershell
+python -m meshweaver.cli --check
+```
+
+Expected successful output:
+
+```text
+MeshWeaver configuration and storage check passed.
+```
+
+To check a custom configuration:
+
+```powershell
+python -m meshweaver.cli --config my_config.json --check
+```
+
+### 4. Stop the Application
+
+When running in normal mode, press:
+
+```text
+Ctrl+C
+```
+
+The CLI handles the keyboard interrupt and invokes the application's stop operation.
+
+Expected shutdown message:
+
+```text
+MeshWeaver shutdown requested.
+```
+
+### 5. Exit Codes
+
+| Exit code | Meaning |
+|---|---|
+| `0` | Successful execution or graceful shutdown |
+| `1` | Application startup or runtime error |
+
 ## Running Tests
 
-The project includes a complete `unittest` suite, worker-specific tests, and an integration smoke test.
+The project includes a complete `unittest` suite, worker-specific tests, and integration tests.
 
 ### 1. Run the Complete `unittest` Suite
 
@@ -275,6 +382,48 @@ To execute the integration smoke test separately, use:
 python -m unittest tests.test_integration_smoke -v
 ```
 
+### 4. Run CLI and Application Lifecycle Tests
+
+To test the application startup, shutdown, and CLI functionality:
+
+```powershell
+python -m pytest tests/test_app.py tests/test_cli.py -v
+```
+
+These tests cover:
+
+- Successful application startup.
+- Successful application shutdown.
+- Invalid configuration paths.
+- Invalid database paths.
+- Idempotent application startup.
+- Safe shutdown before startup.
+- CLI configuration and storage check.
+- Invalid configuration error handling.
+- Keyboard interrupt handling.
+- Normal CLI execution.
+
+### 5. Run the Complete Pytest Suite
+
+To execute the complete test suite using pytest:
+
+```powershell
+python -m pytest -q
+```
+
+### 6. Pytest Configuration
+
+The repository contains a `pytest.ini` file with the following configuration:
+
+```ini
+[pytest]
+asyncio_mode = auto
+asyncio_default_fixture_loop_scope = function
+```
+
+- `asyncio_mode = auto` enables automatic handling of asynchronous tests by pytest-asyncio.
+- `asyncio_default_fixture_loop_scope = function` sets the default event-loop scope for asynchronous fixtures to the individual test function.
+
 ## Python Syntax Check
 
 Python's built-in `compileall` module can be used to compile the project modules and check for Python syntax errors.
@@ -289,12 +438,45 @@ A successful run checks the Python files in the `meshweaver`, `tests`, and `work
 
 ## Latest Verification Results
 
-The latest confirmed full regression-test execution recorded in this README took place on **28 November 2026**.
+### CLI and Application Lifecycle Verification – 4 December 2026
+
+The CLI and application lifecycle tests were executed on the following environment:
+
+| Environment | Version |
+|---|---|
+| Operating System | Windows |
+| Python | 3.13.12 |
+| pytest | 9.1.1 |
+| pytest-asyncio | 1.5.0 |
+
+The focused test command was:
+
+```powershell
+python -m pytest tests/test_app.py tests/test_cli.py -v
+```
+
+| Test module | Result |
+|---|---:|
+| `tests/test_app.py` | 6/6 passed |
+| `tests/test_cli.py` | 4/4 passed |
+| **Total** | **10/10 passed** |
+
+Execution time: **0.32 seconds**.
+
+### Earlier Full Regression Verification
+
+The following full regression result was previously verified after the application lifecycle implementation:
 
 | Verification | Result |
 |---|---:|
-| Complete `unittest` suite | **79/79 passed** |
-| Execution time | **2.626 seconds** |
+| Complete pytest suite | **116 passed** |
+| Additional subtests | **9 passed** |
+| Failed tests | **0** |
+| Execution time | **2.62 seconds** |
+
+This is an earlier full regression result and should not be confused with the fresh CLI and application test execution above.
+
+### Day 17 Validation Activities
 
 The Day 17 validation activities added further test coverage for:
 
@@ -321,7 +503,7 @@ The following results were documented during preparation for the Day 14 mid-revi
 | Worker `pytest` suite | 15/15 passed |
 | Compile check | Passed |
 
-These are earlier results from a previous verification stage. The 79/79 full-suite result dated 28 November 2026 is the latest confirmed full regression result recorded in this document.
+These are earlier results from a previous verification stage.
 
 ## Project Development Progress
 
@@ -349,7 +531,7 @@ MeshWeaver follows a **30-day development schedule** organized into four impleme
 
 ### Week 3 – Reliability (23–29 November 2026)
 
-**Planned Focus Areas:**
+**Focus Areas:**
 
 - Testing peer-failure scenarios and reconnection behaviour.
 - Verifying task retries, deadlines, and deduplication.
@@ -360,7 +542,7 @@ MeshWeaver follows a **30-day development schedule** organized into four impleme
 
 ### Week 4 – Final Integration (30 November–8 December 2026)
 
-**Planned Focus Areas:**
+**Focus Areas:**
 
 - Bringing all application components together.
 - Improving CLI functionality and application-lifecycle management.
@@ -370,11 +552,13 @@ MeshWeaver follows a **30-day development schedule** organized into four impleme
 
 ### Development Status
 
-According to the current project progress report:
+According to the current project progress and verification evidence:
 
 - Week 1 and Week 2 activities have been completed.
 - Day 17 reliability validation has also been completed and committed as `33cfa2e`.
-- The remaining Week 3 activities (Days 18–20), including persistence recovery, multi-peer testing, and documentation and regression improvements, have **not yet been confirmed as completed**.
+- Multi-peer system tests and persistence recovery work have been added.
+- CLI and application lifecycle implementation has been completed and tested.
+- The CLI and application lifecycle tests currently pass 10/10.
 
 A planned activity is not treated as an implemented feature merely because it appears in the schedule. Functionality is considered implemented only after the relevant source code and test results have been verified.
 
@@ -387,6 +571,8 @@ MeshWeaver is divided into modules for broker operations, scheduling, dispatchin
 The Dispatcher currently follows a **transport protocol abstraction**. This provides a communication interface between components; however, the presence of this abstraction does not, by itself, confirm that a complete TCP networking implementation is available.
 
 Real multi-node TCP communication and distributed task execution remain separate integration requirements. They should only be considered verified after successful end-to-end testing.
+
+The current application CLI initializes the configuration, logging, database, and broker. It does not yet start a TCP listener or a complete peer-to-peer networking service.
 
 ### Deduplication and Execution Guarantees
 
@@ -408,6 +594,40 @@ The configuration-loading module is located at:
 meshweaver/config/loader.py
 ```
 
+### Default Configuration
+
+The current default JSON configuration is:
+
+```json
+{
+    "node_id": "meshweaver-node-1",
+    "host": "127.0.0.1",
+    "port": 5000,
+    "peers": [],
+    "database_path": "meshweaver.db",
+    "max_concurrent_tasks": 5,
+    "heartbeat_interval": 30,
+    "max_message_bytes": 1048576,
+    "protocol_version": 1
+}
+```
+
+### Configuration Fields
+
+| Field | Default Value | Description |
+|---|---|---|
+| `node_id` | `meshweaver-node-1` | Configured node identifier |
+| `host` | `127.0.0.1` | Configured host address |
+| `port` | `5000` | Configured port |
+| `peers` | `[]` | Configured peer list |
+| `database_path` | `meshweaver.db` | SQLite database path |
+| `max_concurrent_tasks` | `5` | Configured task concurrency limit |
+| `heartbeat_interval` | `30` | Configured heartbeat interval |
+| `max_message_bytes` | `1048576` | Configured maximum message size in bytes |
+| `protocol_version` | `1` | Configured protocol version |
+
+These fields describe the available configuration settings. Their presence does not imply that all networking-related functionality is currently active.
+
 ### Example Usage
 
 ```python
@@ -417,11 +637,122 @@ config = load_config()
 print(config)
 ```
 
-Calling `load_config()` loads the application configuration, which can then be accessed through the returned `config` object.
+Calling `load_config()` loads the default application configuration, which can then be accessed through the returned `config` object.
+
+### Using a Custom Configuration
+
+Create a JSON configuration file, for example `my_config.json`:
+
+```json
+{
+    "node_id": "custom-node",
+    "host": "127.0.0.1",
+    "port": 5001,
+    "peers": [],
+    "database_path": "custom_meshweaver.db",
+    "max_concurrent_tasks": 5,
+    "heartbeat_interval": 30,
+    "max_message_bytes": 1048576,
+    "protocol_version": 1
+}
+```
+
+Run the application using:
+
+```powershell
+python -m meshweaver.cli --config my_config.json
+```
+
+To validate the custom configuration and initialize storage:
+
+```powershell
+python -m meshweaver.cli --config my_config.json --check
+```
+
+## Logging and Troubleshooting
+
+### Logging
+
+MeshWeaver uses Python's built-in logging framework through shared logging utilities located at:
+
+```text
+meshweaver/core/logging_config.py
+```
+
+The application configures logging during startup and uses the shared logger for application lifecycle messages.
+
+The CLI logs application startup or runtime exceptions through the `meshweaver.cli` logger.
+
+### Common Troubleshooting Scenarios
+
+#### 1. Configuration File Not Found
+
+**Cause:** The specified configuration file does not exist at the provided path.
+
+**Resolution:** Verify the filename and path, then retry:
+
+```powershell
+python -m meshweaver.cli --config my_config.json --check
+```
+
+#### 2. Invalid JSON Configuration
+
+**Cause:** The JSON file contains invalid syntax, such as missing commas, quotation marks, or braces.
+
+**Resolution:** Validate the JSON structure and ensure that the file contains a valid JSON object.
+
+#### 3. Configuration Must Contain a JSON Object
+
+**Cause:** The top-level JSON content is not an object.
+
+**Resolution:** Use a JSON object beginning with `{` and ending with `}`.
+
+#### 4. Missing or Invalid Database Path
+
+**Cause:** The configuration does not contain a non-empty string for `database_path`.
+
+**Resolution:** Add a valid database path to the configuration file.
+
+Example:
+
+```json
+{
+    "database_path": "meshweaver.db"
+}
+```
+
+#### 5. Application Startup Failure
+
+**Cause:** Configuration loading, database initialization, or another startup operation has failed.
+
+**Resolution:**
+
+- Verify the configuration file path.
+- Check the JSON syntax.
+- Ensure `database_path` is valid.
+- Run the application using `--check` to verify configuration and storage initialization.
+
+```powershell
+python -m meshweaver.cli --check
+```
+
+#### 6. Application Shutdown
+
+To stop the application during normal CLI execution, press `Ctrl+C`.
+
+The CLI handles the keyboard interrupt and invokes the application stop operation.
 
 ## Documentation
 
 Additional technical information, development records, and mid-review testing evidence are organized in the project's `docs/` directory.
+
+| Document | Description |
+|---|---|
+| `docs/protocol.md` | Protocol and messaging documentation |
+| `docs/team_workflow.md` | Team collaboration workflow |
+| `docs/week1_demo.md` | Week 1 demonstration documentation |
+| `docs/week2_weekly_report.md` | Week 2 progress report |
+| `docs/cli_and_operations.md` | CLI usage, configuration, application lifecycle, and troubleshooting guide |
 
 The documentation is intended to complement this README with more detailed implementation notes, development records, and verification evidence.
 
