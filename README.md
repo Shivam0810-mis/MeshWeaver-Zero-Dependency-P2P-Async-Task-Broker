@@ -1,4 +1,4 @@
-# MeshWeaver
+﻿# MeshWeaver
 ## Zero-Dependency P2P Async Task Broker
 
 MeshWeaver is a Python-based asynchronous task brokering system designed to manage task registration, peer management, scheduling, task distribution, and worker execution. Its core functionality is built with Python's standard library, keeping the application lightweight and avoiding third-party runtime dependencies.
@@ -57,9 +57,9 @@ The repository is organized into separate packages and modules so that broker op
 
 ```text
 MeshWeaver/
-│
 ├── meshweaver/
 │   ├── broker/
+│   │   ├── __init__.py
 │   │   ├── broker.py
 │   │   ├── dispatcher.py
 │   │   ├── interfaces.py
@@ -67,60 +67,69 @@ MeshWeaver/
 │   │   ├── peers.py
 │   │   ├── queue.py
 │   │   └── scheduler.py
-│   │
 │   ├── config/
-│   │   ├── loader.py
-│   │   └── default_config.json
-│   │
+│   │   ├── __init__.py
+│   │   ├── default_config.json
+│   │   ├── demo_config.json
+│   │   └── loader.py
 │   ├── core/
+│   │   ├── __init__.py
 │   │   ├── errors.py
 │   │   └── logging_config.py
-│   │
 │   ├── models/
+│   │   ├── __init__.py
 │   │   ├── enums.py
 │   │   └── message.py
-│   │
 │   ├── storage/
+│   │   ├── __init__.py
 │   │   └── database.py
-│   │
+│   ├── __init__.py
 │   ├── app.py
 │   └── cli.py
-│
 ├── worker/
+│   ├── __init__.py
 │   ├── registry.py
 │   ├── result.py
-│   ├── worker.py
-│   └── test_worker.py
-│
+│   ├── test_worker.py
+│   └── worker.py
 ├── tests/
+│   ├── __init__.py
+│   ├── test_app.py
 │   ├── test_broker_dispatcher.py
 │   ├── test_broker_integration.py
 │   ├── test_broker_lifecycle.py
 │   ├── test_broker_models.py
 │   ├── test_broker_scheduler.py
 │   ├── test_broker_storage.py
+│   ├── test_cli.py
 │   ├── test_config.py
 │   ├── test_database.py
 │   ├── test_end_to_end.py
 │   ├── test_errors.py
+│   ├── test_helpers.py
 │   ├── test_integration_smoke.py
 │   ├── test_logging.py
 │   ├── test_peer_integration.py
-│   ├── test_worker_integration.py
-│   ├── test_app.py
-│   └── test_cli.py
-│
+│   ├── test_system.py
+│   └── test_worker_integration.py
 ├── docs/
+│   ├── mid_review/
+│   │   ├── architecture.md
+│   │   ├── contribution_log.md
+│   │   ├── day15_review_and_integration_plan.md
+│   │   ├── mid_review_checklist.md
+│   │   └── test_evidence.md
+│   ├── cli_and_operations.md
 │   ├── protocol.md
+│   ├── quick_start.md
+│   ├── system_regression_report.md
 │   ├── team_workflow.md
 │   ├── week1_demo.md
-│   ├── week2_weekly_report.md
-│   └── cli_and_operations.md
-│
-├── demo_registration.py
+│   └── week2_weekly_report.md
+├── demo_attempt.py
 ├── demo_dispatcher.py
 ├── demo_queue.py
-├── demo_attempt.py
+├── demo_registration.py
 ├── demo_schedular.py
 ├── pytest.ini
 └── README.md
@@ -129,7 +138,7 @@ MeshWeaver/
 ### Main Directories at a Glance
 
 - `meshweaver/broker/` contains the broker, dispatcher, peer, queue, scheduler, model, and interface modules.
-- `meshweaver/config/` contains configuration-loading functionality and the default JSON configuration.
+- `meshweaver/config/` contains configuration-loading functionality and JSON configuration files.
 - `meshweaver/core/` contains common error-handling and logging configuration utilities.
 - `meshweaver/models/` contains shared enums and message definitions.
 - `meshweaver/storage/` contains database functionality.
@@ -137,8 +146,8 @@ MeshWeaver/
 - `meshweaver/cli.py` provides the command-line interface.
 - `worker/` contains task-handler registration, execution, result handling, and worker tests.
 - `tests/` contains broker, storage, configuration, logging, peer, worker, application, CLI, and integration tests.
-- `docs/` contains additional technical documentation and project records.
-- The root-level demo scripts demonstrate registration, dispatching, queue behaviour, attempts, and scheduling.
+- `docs/` contains technical documentation, project records, and verification evidence.
+- Root-level demo scripts demonstrate registration, dispatching, queue behaviour, attempts, and scheduling.
 
 ## Team Responsibilities
 
@@ -246,12 +255,18 @@ MeshWeaver's core functionality uses Python's standard library. Therefore, no ad
 
 Clone the repository using its GitHub repository URL, then open the project directory:
 
-```bash
-git clone <repository-url>
-cd MeshWeaver
+```powershell
+git clone https://github.com/Shivam0810-mis/MeshWeaver-Zero-Dependency-P2P-Async-Task-Broker.git
+cd MeshWeaver-Zero-Dependency-P2P-Async-Task-Broker
 ```
 
-Replace `<repository-url>` with the actual URL of the project repository.
+### Testing Dependencies
+
+The core application does not require third-party runtime packages. For the pytest-based worker tests and asynchronous pytest support, install the testing dependencies:
+
+```powershell
+python -m pip install pytest pytest-asyncio
+```
 
 ## Running the Registration Demo
 
@@ -408,6 +423,12 @@ These tests cover:
 To execute the complete test suite using pytest:
 
 ```powershell
+python -m pytest -v
+```
+
+For a shorter output format:
+
+```powershell
 python -m pytest -q
 ```
 
@@ -438,9 +459,9 @@ A successful run checks the Python files in the `meshweaver`, `tests`, and `work
 
 ## Latest Verification Results
 
-### CLI and Application Lifecycle Verification – 4 December 2026
+### Full Regression Verification - 5 December 2026
 
-The CLI and application lifecycle tests were executed on the following environment:
+The full pytest regression suite was executed in the following environment:
 
 | Environment | Version |
 |---|---|
@@ -448,6 +469,21 @@ The CLI and application lifecycle tests were executed on the following environme
 | Python | 3.13.12 |
 | pytest | 9.1.1 |
 | pytest-asyncio | 1.5.0 |
+
+Command:
+
+```powershell
+python -m pytest -v
+```
+
+| Verification | Result |
+|---|---:|
+| Complete pytest suite | **116 passed** |
+| Additional subtests | **9 passed** |
+| Failed tests | **0** |
+| Execution time | **3.41 seconds** |
+
+### CLI and Application Lifecycle Verification - 4 December 2026
 
 The focused test command was:
 
@@ -463,19 +499,6 @@ python -m pytest tests/test_app.py tests/test_cli.py -v
 
 Execution time: **0.32 seconds**.
 
-### Earlier Full Regression Verification
-
-The following full regression result was previously verified after the application lifecycle implementation:
-
-| Verification | Result |
-|---|---:|
-| Complete pytest suite | **116 passed** |
-| Additional subtests | **9 passed** |
-| Failed tests | **0** |
-| Execution time | **2.62 seconds** |
-
-This is an earlier full regression result and should not be confused with the fresh CLI and application test execution above.
-
 ### Day 17 Validation Activities
 
 The Day 17 validation activities added further test coverage for:
@@ -484,7 +507,7 @@ The Day 17 validation activities added further test coverage for:
 - Task-expiry conditions.
 - Invalid execution results.
 
-These changes were successfully committed with the following details:
+These changes were committed with the following details:
 
 | Item | Recorded Value |
 |---|---|
@@ -509,7 +532,7 @@ These are earlier results from a previous verification stage.
 
 MeshWeaver follows a **30-day development schedule** organized into four implementation phases. The focus areas and status recorded for each week are outlined below.
 
-### Week 1 – Foundation (9–15 November 2026)
+### Week 1 - Foundation (9-15 November 2026)
 
 **Focus Areas:**
 
@@ -519,7 +542,7 @@ MeshWeaver follows a **30-day development schedule** organized into four impleme
 - Implementing configuration management and error handling.
 - Performing initial component integration and smoke testing.
 
-### Week 2 – Core Integration (16–22 November 2026)
+### Week 2 - Core Integration (16-22 November 2026)
 
 **Focus Areas:**
 
@@ -529,7 +552,7 @@ MeshWeaver follows a **30-day development schedule** organized into four impleme
 - Preparing mid-review documentation and demonstrations.
 - Updating the README and other technical documentation.
 
-### Week 3 – Reliability (23–29 November 2026)
+### Week 3 - Reliability (23-29 November 2026)
 
 **Focus Areas:**
 
@@ -540,7 +563,7 @@ MeshWeaver follows a **30-day development schedule** organized into four impleme
 - Developing multi-peer system integration tests.
 - Updating API and protocol documentation.
 
-### Week 4 – Final Integration (30 November–8 December 2026)
+### Week 4 - Final Integration (30 November-8 December 2026)
 
 **Focus Areas:**
 
@@ -558,7 +581,8 @@ According to the current project progress and verification evidence:
 - Day 17 reliability validation has also been completed and committed as `33cfa2e`.
 - Multi-peer system tests and persistence recovery work have been added.
 - CLI and application lifecycle implementation has been completed and tested.
-- The CLI and application lifecycle tests currently pass 10/10.
+- The CLI and application lifecycle tests pass 10/10.
+- The latest full pytest regression run passed 116 tests and 9 additional subtests.
 
 A planned activity is not treated as an implemented feature merely because it appears in the schedule. Functionality is considered implemented only after the relevant source code and test results have been verified.
 
@@ -574,11 +598,31 @@ Real multi-node TCP communication and distributed task execution remain separate
 
 The current application CLI initializes the configuration, logging, database, and broker. It does not yet start a TCP listener or a complete peer-to-peer networking service.
 
+### Multi-Peer Testing Limitations
+
+The current multi-peer system tests use in-memory peer information and simulated load. Dispatcher tests use a fake transport.
+
+These tests provide useful integration and regression coverage, but they do not establish successful communication between separate remote nodes or processes.
+
 ### Deduplication and Execution Guarantees
 
 The current submission-deduplication mechanism and dispatcher reservations operate locally within an individual Broker instance.
 
 Consequently, the project does **not** claim distributed exactly-once task execution. Local duplicate-submission handling should not be interpreted as a guarantee that a task can execute exactly once across a distributed network of nodes.
+
+### Networking Work Remaining
+
+The following work remains part of the networking integration:
+
+- Implementing and verifying real TCP communication.
+- Connecting separate MeshWeaver processes.
+- Implementing and testing peer discovery and communication.
+- Verifying remote task dispatch and acknowledgement handling.
+- Verifying execution-result delivery and persistence through the complete dispatcher flow.
+- Testing disconnect, reconnect, and communication-failure scenarios.
+- Running end-to-end tests across multiple nodes or processes.
+
+These items should be marked complete only after implementation and corresponding tests have been verified.
 
 ## Configuration
 
@@ -752,7 +796,14 @@ Additional technical information, development records, and mid-review testing ev
 | `docs/team_workflow.md` | Team collaboration workflow |
 | `docs/week1_demo.md` | Week 1 demonstration documentation |
 | `docs/week2_weekly_report.md` | Week 2 progress report |
+| `docs/quick_start.md` | Quick-start instructions |
 | `docs/cli_and_operations.md` | CLI usage, configuration, application lifecycle, and troubleshooting guide |
+| `docs/system_regression_report.md` | System regression results, test evidence, and identified integration limitations |
+| `docs/mid_review/architecture.md` | Mid-review architecture documentation |
+| `docs/mid_review/contribution_log.md` | Mid-review contribution records |
+| `docs/mid_review/day15_review_and_integration_plan.md` | Day 15 review and integration plan |
+| `docs/mid_review/mid_review_checklist.md` | Mid-review checklist |
+| `docs/mid_review/test_evidence.md` | Mid-review testing evidence |
 
 The documentation is intended to complement this README with more detailed implementation notes, development records, and verification evidence.
 
@@ -768,4 +819,4 @@ MeshWeaver is developed collaboratively using Git and GitHub. The team's workflo
 
 ---
 
-**MeshWeaver – Zero-Dependency P2P Async Task Broker**
+**MeshWeaver - Zero-Dependency P2P Async Task Broker**
