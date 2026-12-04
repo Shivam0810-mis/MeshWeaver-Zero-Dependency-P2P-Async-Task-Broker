@@ -2,6 +2,7 @@
 import asyncio
 import json
 
+from worker.registry import HandlerRegistry
 from worker.result import WorkerResult
 
 
@@ -36,7 +37,11 @@ class Worker:
         ):
             raise ValueError("task_timeout must be a positive number")
 
-        self.handlers = {}
+        # Handler registry
+        self.registry = HandlerRegistry()
+        self.handlers = self.registry.handlers
+
+        # Task queue and results
         self.task_queue = asyncio.Queue(maxsize=max_queue_size)
         self.results = []
 
@@ -44,12 +49,14 @@ class Worker:
         self.results_by_task_id = {}
         self.results_by_assignment_id = {}
 
+        # Concurrency and timeout
         self.semaphore = asyncio.Semaphore(max_concurrency)
         self.task_timeout = task_timeout
 
-        # Running execution tasks, indexed by task/assignment identity
+        # Active task tracking
         self._active_tasks = {}
 
+        # Shutdown management
         self._accepting_tasks = True
         self._shutdown_started = False
         self._run_task = None
@@ -67,33 +74,30 @@ class Worker:
 
     def register_handler(self, task_name, function):
         self.validate_task_name(task_name)
-
-        if not callable(function):
-            raise TypeError("Handler must be callable")
-
-        self.handlers[task_name] = function
+        self.registry.register(task_name, function)
 
     def execute(self, task_name, *args):
         self.validate_task_name(task_name)
 
-        if task_name not in self.handlers:
-            raise ValueError("Handler not found")
+        handler = self.registry.get_handler(task_name)
 
-        return self.handlers[task_name](*args)
+        return handler(*args)
 
     async def execute_async(self, task_name, *args, **kwargs):
         self.validate_task_name(task_name)
 
-        if task_name not in self.handlers:
-            raise ValueError("Handler not found")
-
-        function = self.handlers[task_name]
+        function = self.registry.get_handler(task_name)
 
         async def run_handler():
             if asyncio.iscoroutinefunction(function):
                 return await function(*args, **kwargs)
 
-            return function(*args, **kwargs)
+            result = function(*args, **kwargs)
+
+            if asyncio.iscoroutine(result):
+                return await result
+
+            return result
 
         return await asyncio.wait_for(
             run_handler(),
@@ -127,7 +131,7 @@ class Worker:
             )
 
     # --------------------------------------------------
-    # Result validation - Day 17
+    # Result validation
     # --------------------------------------------------
 
     def validate_result(self, result, task):
@@ -163,7 +167,6 @@ class Worker:
                 "Failed result must contain an error"
             )
 
-        # Ensure the result can be serialized for delivery.
         json.dumps(result.to_dict())
 
         return True
@@ -227,26 +230,33 @@ class Worker:
             )
 
     # --------------------------------------------------
-    # Task cancellation - Day 15
+    # Task cancellation
     # --------------------------------------------------
 
-    def _task_key(self, task):
+    def _task_keys(self, task):
+        if not isinstance(task, dict):
+            return []
+
+        keys = []
+
         task_id = task.get("task_id")
         assignment_id = task.get("assignment_id")
 
         if task_id is not None:
-            return ("task", task_id)
+            keys.append(("task", task_id))
 
         if assignment_id is not None:
-            return ("assignment", assignment_id)
+            keys.append(("assignment", assignment_id))
 
-        return None
+        return keys
 
     async def cancel_task(self, task_id=None, assignment_id=None):
         if task_id is not None:
             key = ("task", task_id)
+
         elif assignment_id is not None:
             key = ("assignment", assignment_id)
+
         else:
             raise ValueError(
                 "Provide task_id or assignment_id"
@@ -261,18 +271,17 @@ class Worker:
         return True
 
     # --------------------------------------------------
-    # Queue submission and backpressure - Day 19
+    # Queue submission and backpressure
     # --------------------------------------------------
 
     async def receive_task(self, task):
         if not self._accepting_tasks:
             raise RuntimeError("Worker is shutting down")
 
-        # Waits when the bounded queue is full.
         await self.task_queue.put(task)
 
     # --------------------------------------------------
-    # Result storage and correlation - Day 20
+    # Result storage and correlation
     # --------------------------------------------------
 
     def _store_result(self, result):
@@ -287,17 +296,18 @@ class Worker:
             ] = result
 
     # --------------------------------------------------
-    # Process one queued task - Day 16
+    # Process one queued task
     # --------------------------------------------------
 
     async def process_task(self, task):
         execution = None
-        key = self._task_key(task) if isinstance(task, dict) else None
+        keys = self._task_keys(task)
 
         try:
             execution = asyncio.create_task(self.dispatch(task))
 
-            if key is not None:
+            # Store both identifiers for cancellation
+            for key in keys:
                 self._active_tasks[key] = execution
 
             try:
@@ -305,7 +315,10 @@ class Worker:
 
             except asyncio.CancelledError:
                 task_name = (
-                    task.get("name", task.get("task_name", "unknown"))
+                    task.get(
+                        "name",
+                        task.get("task_name", "unknown")
+                    )
                     if isinstance(task, dict)
                     else "unknown"
                 )
@@ -313,7 +326,11 @@ class Worker:
                 result = WorkerResult(
                     task_name,
                     error="Task was cancelled",
-                    task_id=task.get("task_id") if isinstance(task, dict) else None,
+                    task_id=(
+                        task.get("task_id")
+                        if isinstance(task, dict)
+                        else None
+                    ),
                     assignment_id=(
                         task.get("assignment_id")
                         if isinstance(task, dict)
@@ -321,12 +338,16 @@ class Worker:
                     )
                 )
 
-            # Validate before storing the result.
+            # Validate before storing the result
             try:
                 self.validate_result(result, task)
+
             except Exception as exc:
                 task_name = (
-                    task.get("name", task.get("task_name", "unknown"))
+                    task.get(
+                        "name",
+                        task.get("task_name", "unknown")
+                    )
                     if isinstance(task, dict)
                     else "unknown"
                 )
@@ -334,7 +355,11 @@ class Worker:
                 result = WorkerResult(
                     task_name,
                     error=f"Invalid worker result: {exc}",
-                    task_id=task.get("task_id") if isinstance(task, dict) else None,
+                    task_id=(
+                        task.get("task_id")
+                        if isinstance(task, dict)
+                        else None
+                    ),
                     assignment_id=(
                         task.get("assignment_id")
                         if isinstance(task, dict)
@@ -345,8 +370,10 @@ class Worker:
             self._store_result(result)
 
         finally:
-            if key is not None:
-                self._active_tasks.pop(key, None)
+            # Remove both identifiers from active task tracking
+            for key in keys:
+                if self._active_tasks.get(key) is execution:
+                    self._active_tasks.pop(key, None)
 
             self.task_queue.task_done()
             self.semaphore.release()
@@ -376,7 +403,7 @@ class Worker:
             asyncio.create_task(self.process_task(task))
 
     # --------------------------------------------------
-    # Graceful shutdown and queue draining - Day 18
+    # Graceful shutdown and queue draining
     # --------------------------------------------------
 
     async def shutdown(self):
@@ -386,8 +413,8 @@ class Worker:
         self._shutdown_started = True
         self._accepting_tasks = False
 
-        # Wait until all accepted tasks have finished.
+        # Wait until all accepted tasks have finished
         await self.task_queue.join()
 
-        # Wake the run loop and tell it to stop.
+        # Tell the run loop to stop
         await self.task_queue.put(self._STOP)

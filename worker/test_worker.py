@@ -6,6 +6,7 @@ import pytest
 
 from worker.worker import Worker
 from worker.result import WorkerResult
+from worker.registry import HandlerRegistry
 
 
 # ==================================================
@@ -682,3 +683,78 @@ async def test_simultaneous_tasks_keep_result_ids_correlated():
         assert result.task_id == f"task-{i}"
         assert result.assignment_id == f"assignment-{i}"
         assert result.result == i * 2
+@pytest.mark.asyncio
+async def test_cancel_running_task_using_assignment_id():
+    worker = Worker()
+    started = asyncio.Event()
+
+    async def slow_handler():
+        started.set()
+        await asyncio.sleep(10)
+        return "Finished"
+
+    worker.register_handler("slow", slow_handler)
+
+    task = {
+        "task_id": "task-60",
+        "assignment_id": "assignment-60",
+        "name": "slow",
+        "args": [],
+        "kwargs": {}
+    }
+
+    await worker.receive_task(task)
+    runner = asyncio.create_task(worker.run())
+
+    try:
+        await asyncio.wait_for(started.wait(), timeout=1)
+
+        cancelled = await worker.cancel_task(
+            assignment_id="assignment-60"
+        )
+
+        assert cancelled is True
+
+        await asyncio.wait_for(
+            worker.task_queue.join(),
+            timeout=2
+        )
+
+        assert any(
+            result.assignment_id == "assignment-60"
+            and not result.success
+            for result in worker.results
+        )
+
+    finally:
+        runner.cancel()
+        await asyncio.gather(
+            runner,
+            return_exceptions=True
+        )
+def test_registry_register_and_get_handler():
+    registry = HandlerRegistry()
+
+    def greet():
+        return "Hello"
+
+    registry.register("greet", greet)
+
+    handler = registry.get_handler("greet")
+
+    assert handler == greet
+    assert handler() == "Hello"
+
+
+def test_registry_rejects_non_callable_handler():
+    registry = HandlerRegistry()
+
+    with pytest.raises(TypeError):
+        registry.register("greet", "not a function")
+
+
+def test_registry_rejects_missing_handler():
+    registry = HandlerRegistry()
+
+    with pytest.raises(ValueError):
+        registry.get_handler("unknown")
