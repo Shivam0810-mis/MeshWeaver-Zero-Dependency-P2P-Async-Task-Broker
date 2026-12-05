@@ -1,6 +1,6 @@
 from .ndjson import decode_message
 
-MESSAGE_TYPES = {"HELLO", "HELLO_ACK", "PEER_REGISTER", "HEARTBEAT"}
+MESSAGE_TYPES = {"HELLO", "HELLO_ACK", "PEER_REGISTER","PEER_REGISTERED", "HEARTBEAT","ERROR","HEARTBEAT_ACK"}
 
 
 class Message:
