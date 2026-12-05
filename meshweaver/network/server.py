@@ -3,6 +3,9 @@ from .health import HealthTracker
 from .ndjson import MAX_MESSAGE_SIZE, encode_message
 from .protocol import parse_message
 from .registry import PeerRegistry
+import logging
+
+logger = logging.getLogger(__name__)    
 
 
 class TCPServer:
@@ -23,6 +26,8 @@ class TCPServer:
 
     async def _handle_client(self, reader, writer):
         peer_id = None
+        peername = writer.get_extra_info("peername")
+        logger.info(f"Connection from {peername}")
         try:
             while True:
                 data = await reader.readline()
@@ -89,6 +94,7 @@ class TCPServer:
             pass
         finally:
             if peer_id and self.registry.get_peer(peer_id):
+                logger.info(f"Peer {peer_id} disconnected , cleaning up")
                 self.registry.decrement_connection(peer_id)
                 if self.registry.get_peer(peer_id).connection_count == 0:
                     self.registry.remove_peer(peer_id)

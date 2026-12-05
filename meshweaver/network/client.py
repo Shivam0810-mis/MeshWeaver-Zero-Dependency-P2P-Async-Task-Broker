@@ -2,6 +2,9 @@ from meshweaver.network.reconnect import ReconnectPolicy, reconnect_with_backoff
 import asyncio
 from .ndjson import MAX_MESSAGE_SIZE, encode_message
 from .protocol import parse_message
+import logging
+
+logger = logging.getLogger(__name__)
 
 class TCPClient:
     def __init__(self, host="127.0.0.1", port=8888):
@@ -11,9 +14,11 @@ class TCPClient:
         self._writer = None
 
     async def connect(self):
+        logger.info(f"Connecting to {self.host}:{self.port}")
         self._reader, self._writer = await asyncio.open_connection(
             self.host, self.port, limit=MAX_MESSAGE_SIZE + 1024
         )
+        logger.info(f"Connected to {self.host}:{self.port}")
 
     async def send(self, data: bytes):
         self._writer.write(data)
@@ -24,6 +29,7 @@ class TCPClient:
 
     async def close(self):
         if self._writer:
+            logger.info(f"Closing connection to {self.host}:{self.port}")
             self._writer.close()
             await self._writer.wait_closed()
 
