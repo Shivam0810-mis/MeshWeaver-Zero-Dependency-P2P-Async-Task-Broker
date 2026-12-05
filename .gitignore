@@ -1,4 +1,4 @@
-__pycache__/
+﻿__pycache__/
 *.pyc
 *.py[cod]
 .venv/
@@ -8,3 +8,23 @@ venv/
 .pytest_cache/
 .coverage
 .vscode/
+
+# Frontend dependencies and local environment
+frontend/node_modules/
+frontend/.env
+frontend/.env.local
+
+# Local backup and source dump
+frontend/src/App.backup.jsx
+phase1_dump.txt
+web/app.py.backup
+
+# Unified frontend location
+web/frontend/node_modules/
+web/frontend/dist/
+web/frontend/.env
+web/frontend/.env.local
+web/static/
+
+# Legacy frontend build output
+frontend/dist/
