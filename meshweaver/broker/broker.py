@@ -15,6 +15,9 @@ from .models import (
 )
 from .queue import InMemoryTaskQueue
 from .scheduler import scheduler
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 def _validate_json_value(value: Any, path: str) -> None:
@@ -498,16 +501,31 @@ class Broker:
             return False
 
         if self._expire_task_if_due(task):
+            logger.warning("Task %s expired before retry requeue", task_id)
             return False
 
         if task.attempt_count >= task.max_attempts:
             task.transition_to(TaskStatus.FAILED)
             self._persist_task_status(task)
+            logger.warning(
+                "Task %s failed: retries exhausted (%d/%d)",
+                task_id,
+                task.attempt_count,
+                task.max_attempts,
+            )
+
+
             return False
 
         task.transition_to(TaskStatus.QUEUED)
         self._persist_task_status(task)
         self.requeue_task(task.task_id, front=front)
+        logger.info(
+            "Task %s requeued for retry (attempt %d/%d)",
+            task_id,
+            task.attempt_count,
+            task.max_attempts,
+        )
         return True
 
     def requeue_task(
