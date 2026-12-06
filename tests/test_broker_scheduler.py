@@ -138,6 +138,63 @@ class TestLeastLoadedScheduler(unittest.TestCase):
         with self.assertRaises(TaskValidationError):
             LeastLoadedScheduler(max_staleness_seconds=True)  # type: ignore[arg-type]
 
+class TestNoHealthyPeerScheduling(unittest.TestCase):
+    def test_empty_peer_list_returns_none(self):
+        scheduler = LeastLoadedScheduler()
+        self.assertIsNone(scheduler.select_peer([]))
+
+    def test_all_offline_peers_return_none(self):
+        scheduler = LeastLoadedScheduler()
+        peers = [
+            PeerInfo("peer-1", 10, 0, 4, is_online=False),
+            PeerInfo("peer-2", 20, 0, 4, is_online=False),
+        ]
+        self.assertIsNone(scheduler.select_peer(peers))
+
+    def test_all_unhealthy_peers_return_none(self):
+        scheduler = LeastLoadedScheduler()
+        peers = [
+            PeerInfo("peer-1", 10, 0, 4, health=PeerHealth.UNHEALTHY),
+            PeerInfo("peer-2", 20, 0, 4, health=PeerHealth.UNHEALTHY),
+        ]
+        self.assertIsNone(scheduler.select_peer(peers))
+
+    def test_all_degraded_peers_return_none(self):
+        scheduler = LeastLoadedScheduler()
+        peers = [
+            PeerInfo("peer-1", 10, 0, 4, health=PeerHealth.DEGRADED),
+            PeerInfo("peer-2", 20, 0, 4, health=PeerHealth.DEGRADED),
+        ]
+        self.assertIsNone(scheduler.select_peer(peers))
+
+    def test_all_draining_peers_return_none(self):
+        scheduler = LeastLoadedScheduler()
+        peers = [
+            PeerInfo("peer-1", 10, 0, 4, is_draining=True),
+            PeerInfo("peer-2", 20, 0, 4, is_draining=True),
+        ]
+        self.assertIsNone(scheduler.select_peer(peers))
+
+    def test_all_full_capacity_peers_return_none(self):
+        scheduler = LeastLoadedScheduler()
+        peers = [
+            PeerInfo("peer-1", 10, 4, 4),
+            PeerInfo("peer-2", 20, 4, 4),
+        ]
+        self.assertIsNone(scheduler.select_peer(peers))
+
+    def test_scheduler_recovers_when_healthy_peer_becomes_available(self):
+        scheduler = LeastLoadedScheduler()
+        unhealthy = PeerInfo("peer-1", 10, 0, 4, health=PeerHealth.UNHEALTHY)
+
+        self.assertIsNone(scheduler.select_peer([unhealthy]))
+
+        healthy = PeerInfo("peer-2", 30, 0, 4, health=PeerHealth.HEALTHY)
+        selected = scheduler.select_peer([unhealthy, healthy])
+        self.assertIsNotNone(selected)
+        self.assertEqual(selected.peer_id, "peer-2")
+
+
 
 if __name__ == "__main__":
     unittest.main()

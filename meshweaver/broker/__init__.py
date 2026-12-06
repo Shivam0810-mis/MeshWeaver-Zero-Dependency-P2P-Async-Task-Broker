@@ -21,7 +21,7 @@ from .peers import PeerHealth, PeerInfo
 from .queue import InMemoryTaskQueue
 from .scheduler import LeastLoadedScheduler
 from .scheduler import Scheduler
-
+from .config import BrokerConfig, BrokerConfigError
 __all__ = [
     "ALLOWED_TRANSITIONS",
     "TERMINAL_STATUSES",
@@ -42,4 +42,6 @@ __all__ = [
     "TaskStatus",
     "TaskTransportProtocol",
     "TaskValidationError",
+    "BrokerConfig",
+    "BrokerConfigError",
 ]
