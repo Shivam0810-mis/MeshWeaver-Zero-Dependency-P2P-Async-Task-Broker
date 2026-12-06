@@ -1,5 +1,4 @@
-
-"""FastAPI adapter. Run from repo root: uvicorn web.app:app --port 8000"""
+"""FastAPI adapter. Run from repo root: uvicorn web.app:app --port 8000."""
 
 import os
 import sys
@@ -38,10 +37,10 @@ def create_app(db_path="data/meshweaver_web.db", max_concurrency=2):
 
     app = FastAPI(
         title="MeshWeaver Web API",
-        lifespan=lifespan
+        lifespan=lifespan,
     )
 
-    # Serve React frontend build
+    # Serve the React frontend build.
     static_dir = Path(__file__).parent / "static"
     assets_dir = static_dir / "assets"
     index_file = static_dir / "index.html"
@@ -51,29 +50,29 @@ def create_app(db_path="data/meshweaver_web.db", max_concurrency=2):
             app.mount(
                 "/assets",
                 StaticFiles(directory=assets_dir),
-                name="assets"
+                name="assets",
             )
 
         @app.get("/", include_in_schema=False)
         async def frontend():
             return FileResponse(index_file)
 
-    # CORS configuration
+    # CORS configuration.
     origins = os.getenv(
         "MESHWEAVER_CORS_ORIGINS",
-        "http://localhost:5173,http://127.0.0.1:5173"
+        "http://localhost:5173,http://127.0.0.1:5173",
     ).split(",")
 
     app.add_middleware(
         CORSMiddleware,
         allow_origins=[origin.strip() for origin in origins],
         allow_methods=["GET", "POST"],
-        allow_headers=["Content-Type"]
+        allow_headers=["Content-Type"],
     )
 
     svc = lambda: app.state.svc
 
-    # API Routes
+    # API routes.
 
     @app.get("/api/health")
     async def health():
@@ -81,7 +80,7 @@ def create_app(db_path="data/meshweaver_web.db", max_concurrency=2):
             "status": "ok",
             "python": sys.version.split()[0],
             "transport": "local in-process (TCP/P2P networking not implemented)",
-            "worker_handlers": sorted(svc().worker.handlers)
+            "worker_handlers": sorted(svc().worker.handlers),
         }
 
     @app.get("/api/handlers")
@@ -101,7 +100,7 @@ def create_app(db_path="data/meshweaver_web.db", max_concurrency=2):
             task_id = await svc().submit(
                 body.task_name.strip(),
                 body.args,
-                body.kwargs
+                body.kwargs,
             )
         except (ValueError, TaskValidationError) as error:
             raise HTTPException(422, str(error))

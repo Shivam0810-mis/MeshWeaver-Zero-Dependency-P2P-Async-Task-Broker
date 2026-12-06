@@ -1,8 +1,8 @@
-
 """Core task broker with scheduling, storage, validation, deadlines, and lookup."""
 
 import json
 from datetime import datetime, timezone
+
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from ..core.errors import StorageError
@@ -87,7 +87,7 @@ def _canonical_payload_fingerprint(
 
 
 class Broker:
-    """Manage task registration, validation, deadlines, storage, and lookup.
+    """Manage task registration, validation, deadlines, pending queue, storage, and lookup.
 
     Note on deduplication:
         submit_task_once / submission_key performs local in-memory
@@ -122,12 +122,12 @@ class Broker:
         if self._database is not None:
             self._restore_tasks()
 
+
     def _utc_now(self) -> datetime:
         return normalize_deadline(self._clock())
 
     def _persist_task_status(self, task: Task) -> None:
         """Persist updated task status when a database backend is attached."""
-
         if self._database is not None and hasattr(self._database, "update_task"):
             try:
                 updated = self._database.update_task(
@@ -172,9 +172,10 @@ class Broker:
         if current_time < task.deadline_at:
             return False
 
+        # Save the current state so it can be restored if persistence fails.
         previous_status = task.status
         previous_updated_at = task.updated_at
-        previous_error = task.last_error
+        previous_last_error = task.last_error
 
         task.transition_to(
             TaskStatus.EXPIRED,
@@ -184,13 +185,13 @@ class Broker:
         try:
             self._persist_task_status(task)
         except StorageError:
-            # Keep in-memory state consistent with the database.
             task.status = previous_status
             task.updated_at = previous_updated_at
-            task.last_error = previous_error
+            task.last_error = previous_last_error
             raise
 
         return True
+
 
     def register_task(
         self,
@@ -421,22 +422,20 @@ class Broker:
         )
 
     def has_submission_key(self, submission_key: str) -> bool:
-        """Return whether a submission key is registered locally."""
+        """Return True if submission_key is already registered locally."""
         if not isinstance(submission_key, str) or not submission_key.strip():
             return False
-
         return submission_key.strip() in self._submission_keys
 
     def get_task_by_submission_key(
         self,
         submission_key: str,
     ) -> Optional[Task]:
-        """Return the task registered under a submission key, or None."""
+        """Return the task registered under submission_key, or None."""
         if not isinstance(submission_key, str) or not submission_key.strip():
             return None
 
         entry = self._submission_keys.get(submission_key.strip())
-
         if entry is None:
             return None
 
@@ -522,7 +521,7 @@ class Broker:
             return task
 
     async def wait_for_task(self) -> Task:
-        """Wait asynchronously for the next non-terminal, non-expired task."""
+        """Wait asynchronously for the next non-terminal, non-expired pending task."""
 
         while True:
             task_id = await self._queue.dequeue()
@@ -539,8 +538,11 @@ class Broker:
         *,
         front: bool = False,
     ) -> bool:
-        """Return a RETRY_WAIT task to QUEUED and enqueue it."""
+        """Transition a RETRY_WAIT task back to QUEUED and enqueue it.
 
+        Returns False if the task is not in RETRY_WAIT, has expired,
+        or has exhausted its maximum attempts.
+        """
         task = self.get_task(task_id)
 
         if task.status != TaskStatus.RETRY_WAIT:
@@ -549,9 +551,11 @@ class Broker:
         if self._expire_task_if_due(task):
             return False
 
+        # Maximum attempts reached: mark the task as FAILED.
         if task.attempt_count >= task.max_attempts:
             previous_status = task.status
             previous_updated_at = task.updated_at
+            previous_last_error = task.last_error
 
             task.transition_to(TaskStatus.FAILED)
 
@@ -560,12 +564,15 @@ class Broker:
             except StorageError:
                 task.status = previous_status
                 task.updated_at = previous_updated_at
+                task.last_error = previous_last_error
                 raise
 
             return False
 
+        # Otherwise, transition the task back to QUEUED.
         previous_status = task.status
         previous_updated_at = task.updated_at
+        previous_last_error = task.last_error
 
         task.transition_to(TaskStatus.QUEUED)
 
@@ -574,6 +581,7 @@ class Broker:
         except StorageError:
             task.status = previous_status
             task.updated_at = previous_updated_at
+            task.last_error = previous_last_error
             raise
 
         self.requeue_task(task.task_id, front=front)

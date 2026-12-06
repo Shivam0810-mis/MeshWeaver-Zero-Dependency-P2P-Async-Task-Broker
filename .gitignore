@@ -17,6 +17,9 @@ frontend/.env.local
 # Local backup and source dump
 frontend/src/App.backup.jsx
 phase1_dump.txt
+
+# Python cache
+__pycache__/
 web/app.py.backup
 
 # Unified frontend location
