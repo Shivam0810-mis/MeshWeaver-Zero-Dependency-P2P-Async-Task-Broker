@@ -160,3 +160,83 @@ This also allows subsequent tasks to continue processing.
 
 ## 10. WorkerResult
 
+WorkerResult stores the outcome of task execution.
+
+It contains:
+- `task_name`: Name of the executed task.
+- `task_id`: Unique task identifier.
+- `assignment_id`: Broker assignment identifier.
+- `success`: Whether execution succeeded.
+- `result`: Output returned by the handler.
+- `error`: Error information if execution failed.
+
+The `to_dict()` method converts the result into a dictionary. The `to_json()` method serializes it into JSON.
+
+## 11. Graceful Shutdown
+
+The Worker supports controlled shutdown. It stops accepting new tasks and handles pending or active work according to its shutdown logic.
+
+## 12. Worker Metrics
+
+The Worker tracks submitted, started, completed, failed, cancelled and timed-out tasks, active tasks, execution time and queue usage.
+
+## 13. Broker-Compatible Task Payload
+
+Example:
+
+```python
+payload = {
+    "task_id": "task-001",
+    "assignment_id": "assignment-001",
+    "name": "addition",
+    "args": [100, 200],
+    "kwargs": {}
+}
+```
+
+The Worker identifies the handler, executes it with the supplied arguments and creates a WorkerResult.
+
+## 14. Final Worker Demo
+
+Command:
+
+```powershell
+python -m worker.examples.handler_examples
+```
+
+Verified results:
+- Addition: 30
+- Multiplication: 20
+- Greeting: Hello, MeshWeaver!
+- Student: Divya is studying Python
+- Dispatch result: successful
+- Task ID: `task-001`
+- Assignment ID: `assignment-001`
+- Result: 300
+- Success: True
+
+The metrics show zero tasks because this example invokes execution and dispatch directly rather than submitting tasks through the queue lifecycle.
+
+## 15. Testing
+
+Worker-specific tests:
+
+```powershell
+python -m pytest worker/test_worker.py -v
+```
+
+Result: 67 passed.
+
+Complete project tests:
+
+```powershell
+python -m pytest -v
+```
+
+Result: 165 passed.
+
+## 16. Conclusion
+
+The Worker module executes tasks assigned by the Broker. It supports synchronous and asynchronous handlers, bounded concurrency, timeouts, queue processing, error handling, result creation, metrics and graceful shutdown.
+
+My contribution as Member 3 focused on reliable asynchronous task execution in MeshWeaver.
