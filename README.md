@@ -3,7 +3,9 @@
 
 MeshWeaver is a Python-based asynchronous task brokering system designed to manage task registration, peer management, scheduling, task distribution, and worker execution. Its core functionality is built with Python's standard library, keeping the application lightweight and avoiding third-party runtime dependencies.
 
-The project aims to provide a modular task broker with SQLite-based persistence and clearly defined interfaces between its components. These interfaces make it possible to develop, test, and integrate the broker, scheduler, dispatcher, worker, storage, and messaging components independently.
+The project provides a modular task broker with SQLite-based persistence and clearly defined interfaces between its components. These interfaces allow the broker, scheduler, dispatcher, worker, storage, and messaging components to be developed, tested, and integrated independently.
+
+---
 
 ## Table of Contents
 
@@ -25,16 +27,18 @@ The project aims to provide a modular task broker with SQLite-based persistence 
 - [Documentation](#documentation)
 - [Development Workflow](#development-workflow)
 
+---
+
 ## Project Objectives
 
-MeshWeaver is being developed around the following objectives:
+MeshWeaver is developed around the following objectives:
 
 - **Task registration and management:** Register, organize, and manage asynchronous tasks.
 - **Task lifecycle tracking:** Maintain task queues and monitor task states throughout their lifecycle.
 - **Peer selection:** Identify suitable peers through scheduling mechanisms.
 - **Task distribution:** Distribute tasks through a transport abstraction.
 - **Asynchronous execution:** Execute registered task handlers asynchronously.
-- **Persistent storage:** Store peer and task records in SQLite so that information can be retained across database restarts.
+- **Persistent storage:** Store peer and task records in SQLite so information can be retained across database restarts.
 - **Shared communication models:** Exchange structured data through common protocol models.
 - **Reliability and maintainability:** Provide structured logging and automated test coverage.
 
@@ -162,7 +166,7 @@ The project work is divided across four team members, with each member responsib
 
 ## Implemented Components
 
-The following sections describe the components and capabilities recorded as implemented in the current project documentation.
+The following sections describe the components and capabilities recorded as implemented in the current project.
 
 ### 1. Broker
 
@@ -257,6 +261,7 @@ Clone the repository using its GitHub repository URL, then open the project dire
 
 ```powershell
 git clone https://github.com/Shivam0810-mis/MeshWeaver-Zero-Dependency-P2P-Async-Task-Broker.git
+
 cd MeshWeaver-Zero-Dependency-P2P-Async-Task-Broker
 ```
 
@@ -377,7 +382,7 @@ This discovers and executes the tests under the `tests/` directory, displaying e
 
 ### 2. Run the Worker Tests
 
-The worker test file can be executed with `pytest`. If `pytest` is not already installed, install the required testing packages:
+The worker test file can be executed with `pytest`. If pytest is not already installed, install the required testing packages:
 
 ```powershell
 python -m pip install pytest pytest-asyncio
@@ -459,7 +464,7 @@ A successful run checks the Python files in the `meshweaver`, `tests`, and `work
 
 ## Latest Verification Results
 
-### Full Regression Verification - 5 December 2026
+### Full Regression Verification – 5 December 2026
 
 The full pytest regression suite was executed in the following environment:
 
@@ -483,7 +488,7 @@ python -m pytest -v
 | Failed tests | **0** |
 | Execution time | **3.41 seconds** |
 
-### CLI and Application Lifecycle Verification - 4 December 2026
+### CLI and Application Lifecycle Verification – 4 December 2026
 
 The focused test command was:
 
@@ -511,7 +516,8 @@ These changes were committed with the following details:
 
 | Item | Recorded Value |
 |---|---|
-| Commit | `33cfa2e test: add day 17 expiry and dispatcher validation coverage` |
+| Commit | `33cfa2e` |
+| Message | `test: add day 17 expiry and dispatcher validation coverage` |
 | Branch | `feature/member-4-integration` |
 
 ### Earlier Day 14 Verification
@@ -532,7 +538,7 @@ These are earlier results from a previous verification stage.
 
 MeshWeaver follows a **30-day development schedule** organized into four implementation phases. The focus areas and status recorded for each week are outlined below.
 
-### Week 1 - Foundation (9-15 November 2026)
+### Week 1 – Foundation (9–15 November 2026)
 
 **Focus Areas:**
 
@@ -542,7 +548,7 @@ MeshWeaver follows a **30-day development schedule** organized into four impleme
 - Implementing configuration management and error handling.
 - Performing initial component integration and smoke testing.
 
-### Week 2 - Core Integration (16-22 November 2026)
+### Week 2 – Core Integration (16–22 November 2026)
 
 **Focus Areas:**
 
@@ -552,7 +558,7 @@ MeshWeaver follows a **30-day development schedule** organized into four impleme
 - Preparing mid-review documentation and demonstrations.
 - Updating the README and other technical documentation.
 
-### Week 3 - Reliability (23-29 November 2026)
+### Week 3 – Reliability (23–29 November 2026)
 
 **Focus Areas:**
 
@@ -563,11 +569,11 @@ MeshWeaver follows a **30-day development schedule** organized into four impleme
 - Developing multi-peer system integration tests.
 - Updating API and protocol documentation.
 
-### Week 4 - Final Integration (30 November-8 December 2026)
+### Week 4 – Final Integration (30 November–8 December 2026)
 
 **Focus Areas:**
 
-- Bringing all application components together.
+- Bringing application components together.
 - Improving CLI functionality and application-lifecycle management.
 - Executing complete system regression tests.
 - Testing installation in a clean environment.
@@ -819,4 +825,4 @@ MeshWeaver is developed collaboratively using Git and GitHub. The team's workflo
 
 ---
 
-**MeshWeaver - Zero-Dependency P2P Async Task Broker**
+**MeshWeaver – Zero-Dependency P2P Async Task Broker**
