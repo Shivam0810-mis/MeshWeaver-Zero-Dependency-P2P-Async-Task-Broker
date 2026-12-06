@@ -245,12 +245,22 @@ class TestBrokerStorage(unittest.TestCase):
         self.assertEqual(restored_broker.pending_count(), 0)
 
     def test_expiration_persistence_failure_raises_storage_error(self):
-        deadline = datetime.now(timezone.utc) - timedelta(minutes=5)
+        future_deadline = datetime.now(timezone.utc) + timedelta(hours=2)
 
         original_task = self.broker.register_task(
             "add_numbers",
             args=(10, 20),
-            deadline_at=deadline,
+            deadline_at=future_deadline,
+        )
+
+        # Simulate a task that was queued earlier but became overdue
+        # before the broker restarted.
+        past_deadline = datetime.now(timezone.utc) - timedelta(minutes=5)
+
+        self.db.update_task(
+            task_id=original_task.task_id,
+            status=TaskStatus.QUEUED.value,
+            deadline_at=past_deadline.isoformat(),
         )
 
         self.db.update_task = Mock(return_value=False)

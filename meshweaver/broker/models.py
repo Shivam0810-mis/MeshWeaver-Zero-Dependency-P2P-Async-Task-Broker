@@ -1,4 +1,4 @@
-"""Broker task lifecycle states, exceptions, and task model."""
+﻿"""Broker task lifecycle states, exceptions, and task model."""
 
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
