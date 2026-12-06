@@ -1,13 +1,17 @@
-
 import asyncio
 import json
+import logging
+import math
+from time import perf_counter
 
 from worker.registry import HandlerRegistry
 from worker.result import WorkerResult
 
 
-class Worker:
+logger = logging.getLogger("meshweaver.worker")
 
+
+class Worker:
     _STOP = object()
 
     def __init__(
@@ -16,42 +20,34 @@ class Worker:
         task_timeout=5,
         max_queue_size=10
     ):
-        if (
-            not isinstance(max_concurrency, int)
-            or isinstance(max_concurrency, bool)
-            or max_concurrency <= 0
-        ):
-            raise ValueError("max_concurrency must be a positive integer")
+        self._validate_configuration(
+            max_concurrency,
+            task_timeout,
+            max_queue_size
+        )
 
-        if (
-            not isinstance(max_queue_size, int)
-            or isinstance(max_queue_size, bool)
-            or max_queue_size <= 0
-        ):
-            raise ValueError("max_queue_size must be a positive integer")
-
-        if (
-            not isinstance(task_timeout, (int, float))
-            or isinstance(task_timeout, bool)
-            or task_timeout <= 0
-        ):
-            raise ValueError("task_timeout must be a positive number")
+        self.max_concurrency = max_concurrency
+        self.task_timeout = task_timeout
+        self.max_queue_size = max_queue_size
 
         # Handler registry
         self.registry = HandlerRegistry()
         self.handlers = self.registry.handlers
 
-        # Task queue and results
-        self.task_queue = asyncio.Queue(maxsize=max_queue_size)
-        self.results = []
+        # Bounded task queue
+        self.task_queue = asyncio.Queue(
+            maxsize=max_queue_size
+        )
 
-        # Result lookup by broker identifiers
+        # Results
+        self.results = []
         self.results_by_task_id = {}
         self.results_by_assignment_id = {}
 
-        # Concurrency and timeout
-        self.semaphore = asyncio.Semaphore(max_concurrency)
-        self.task_timeout = task_timeout
+        # Concurrency control
+        self.semaphore = asyncio.Semaphore(
+            max_concurrency
+        )
 
         # Active task tracking
         self._active_tasks = {}
@@ -59,40 +55,153 @@ class Worker:
         # Shutdown management
         self._accepting_tasks = True
         self._shutdown_started = False
+        self._shutdown_complete = asyncio.Event()
         self._run_task = None
 
-    # --------------------------------------------------
-    # Handler registration and execution
-    # --------------------------------------------------
+        # Execution metrics
+        self.metrics = {
+            "tasks_submitted": 0,
+            "tasks_started": 0,
+            "tasks_completed": 0,
+            "tasks_failed": 0,
+            "tasks_cancelled": 0,
+            "tasks_timed_out": 0,
+            "active_tasks": 0,
+            "max_active_tasks": 0,
+            "total_execution_time": 0.0,
+        }
+
+        logger.info(
+            "Worker initialized",
+            extra={
+                "max_concurrency": max_concurrency,
+                "task_timeout": task_timeout,
+                "max_queue_size": max_queue_size,
+            },
+        )
+
+    # ==========================================
+    # CONFIGURATION
+    # ==========================================
+
+    @staticmethod
+    def _validate_configuration(
+        max_concurrency,
+        task_timeout,
+        max_queue_size
+    ):
+        if (
+            not isinstance(max_concurrency, int)
+            or isinstance(max_concurrency, bool)
+            or max_concurrency <= 0
+        ):
+            raise ValueError(
+                "max_concurrency must be a positive integer"
+            )
+
+        if (
+            not isinstance(max_queue_size, int)
+            or isinstance(max_queue_size, bool)
+            or max_queue_size <= 0
+        ):
+            raise ValueError(
+                "max_queue_size must be a positive integer"
+            )
+
+        if (
+            not isinstance(task_timeout, (int, float))
+            or isinstance(task_timeout, bool)
+            or not math.isfinite(task_timeout)
+            or task_timeout <= 0
+        ):
+            raise ValueError(
+                "task_timeout must be a finite positive number"
+            )
+
+    def get_configuration(self):
+        return {
+            "max_concurrency": self.max_concurrency,
+            "task_timeout": self.task_timeout,
+            "max_queue_size": self.max_queue_size,
+        }
+
+    # ==========================================
+    # METRICS
+    # ==========================================
+
+    def get_metrics(self):
+        snapshot = dict(self.metrics)
+
+        snapshot.update({
+            "queue_size": self.task_queue.qsize(),
+            "queue_capacity": self.max_queue_size,
+            "max_concurrency": self.max_concurrency,
+            "task_timeout": self.task_timeout,
+        })
+
+        return snapshot
+
+    # ==========================================
+    # HANDLER REGISTRATION
+    # ==========================================
 
     def validate_task_name(self, task_name):
         if not isinstance(task_name, str):
-            raise TypeError("Task name must be a string")
+            raise TypeError(
+                "Task name must be a string"
+            )
 
         if not task_name.strip():
-            raise ValueError("Task name cannot be empty")
+            raise ValueError(
+                "Task name cannot be empty"
+            )
 
     def register_handler(self, task_name, function):
         self.validate_task_name(task_name)
-        self.registry.register(task_name, function)
+
+        self.registry.register(
+            task_name,
+            function
+        )
+
+        logger.debug(
+            "Worker handler registered",
+            extra={"task_name": task_name}
+        )
 
     def execute(self, task_name, *args):
         self.validate_task_name(task_name)
 
-        handler = self.registry.get_handler(task_name)
+        handler = self.registry.get_handler(
+            task_name
+        )
 
         return handler(*args)
 
-    async def execute_async(self, task_name, *args, **kwargs):
+    async def execute_async(
+        self,
+        task_name,
+        *args,
+        **kwargs
+    ):
         self.validate_task_name(task_name)
 
-        function = self.registry.get_handler(task_name)
+        function = self.registry.get_handler(
+            task_name
+        )
 
         async def run_handler():
-            if asyncio.iscoroutinefunction(function):
-                return await function(*args, **kwargs)
 
-            result = function(*args, **kwargs)
+            if asyncio.iscoroutinefunction(function):
+                return await function(
+                    *args,
+                    **kwargs
+                )
+
+            result = function(
+                *args,
+                **kwargs
+            )
 
             if asyncio.iscoroutine(result):
                 return await result
@@ -104,39 +213,49 @@ class Worker:
             timeout=self.task_timeout
         )
 
-    # --------------------------------------------------
-    # Task validation
-    # --------------------------------------------------
+    # ==========================================
+    # TASK VALIDATION
+    # ==========================================
 
     def validate_task_payload(self, task):
-        if not isinstance(task, dict):
-            raise TypeError("Task must be a dictionary")
 
-        task_name = task.get("name", task.get("task_name"))
+        if not isinstance(task, dict):
+            raise TypeError(
+                "Task must be a dictionary"
+            )
+
+        task_name = task.get(
+            "name",
+            task.get("task_name")
+        )
 
         if task_name is None:
-            raise ValueError("Task name is missing")
+            raise ValueError(
+                "Task name is missing"
+            )
 
         self.validate_task_name(task_name)
 
-        args = task.get("args", [])
-        kwargs = task.get("kwargs", {})
+        if not isinstance(task.get("args", []), list):
+            raise TypeError(
+                "Task arguments must be a list"
+            )
 
-        if not isinstance(args, list):
-            raise TypeError("Task arguments must be a list")
-
-        if not isinstance(kwargs, dict):
+        if not isinstance(task.get("kwargs", {}), dict):
             raise TypeError(
                 "Task keyword arguments must be a dictionary"
             )
 
-    # --------------------------------------------------
-    # Result validation
-    # --------------------------------------------------
+    # ==========================================
+    # RESULT VALIDATION
+    # ==========================================
 
     def validate_result(self, result, task):
+
         if not isinstance(result, WorkerResult):
-            raise TypeError("Execution must return a WorkerResult")
+            raise TypeError(
+                "Execution must return a WorkerResult"
+            )
 
         expected_name = task.get(
             "name",
@@ -144,10 +263,14 @@ class Worker:
         )
 
         if result.task_name != expected_name:
-            raise ValueError("Result task name does not match task")
+            raise ValueError(
+                "Result task name does not match task"
+            )
 
         if result.task_id != task.get("task_id"):
-            raise ValueError("Result task ID does not match task")
+            raise ValueError(
+                "Result task ID does not match task"
+            )
 
         if result.assignment_id != task.get("assignment_id"):
             raise ValueError(
@@ -155,7 +278,9 @@ class Worker:
             )
 
         if not isinstance(result.success, bool):
-            raise ValueError("Result success must be a boolean")
+            raise ValueError(
+                "Result success must be a boolean"
+            )
 
         if result.success and result.error is not None:
             raise ValueError(
@@ -167,15 +292,17 @@ class Worker:
                 "Failed result must contain an error"
             )
 
+        # Check JSON serialization
         json.dumps(result.to_dict())
 
         return True
 
-    # --------------------------------------------------
-    # Task execution and result creation
-    # --------------------------------------------------
+    # ==========================================
+    # TASK DISPATCH
+    # ==========================================
 
     async def dispatch(self, task):
+
         task_name = "unknown"
         task_id = None
         assignment_id = None
@@ -185,19 +312,17 @@ class Worker:
                 "name",
                 task.get("task_name", "unknown")
             )
+
             task_id = task.get("task_id")
             assignment_id = task.get("assignment_id")
 
         try:
             self.validate_task_payload(task)
 
-            args = task.get("args", [])
-            kwargs = task.get("kwargs", {})
-
             value = await self.execute_async(
                 task_name,
-                *args,
-                **kwargs
+                *task.get("args", []),
+                **task.get("kwargs", {})
             )
 
             return WorkerResult(
@@ -229,28 +354,35 @@ class Worker:
                 assignment_id=assignment_id
             )
 
-    # --------------------------------------------------
-    # Task cancellation
-    # --------------------------------------------------
+    # ==========================================
+    # TASK CANCELLATION
+    # ==========================================
 
     def _task_keys(self, task):
+
         if not isinstance(task, dict):
             return []
 
         keys = []
 
-        task_id = task.get("task_id")
-        assignment_id = task.get("assignment_id")
+        if task.get("task_id") is not None:
+            keys.append(
+                ("task", task["task_id"])
+            )
 
-        if task_id is not None:
-            keys.append(("task", task_id))
-
-        if assignment_id is not None:
-            keys.append(("assignment", assignment_id))
+        if task.get("assignment_id") is not None:
+            keys.append(
+                ("assignment", task["assignment_id"])
+            )
 
         return keys
 
-    async def cancel_task(self, task_id=None, assignment_id=None):
+    async def cancel_task(
+        self,
+        task_id=None,
+        assignment_id=None
+    ):
+
         if task_id is not None:
             key = ("task", task_id)
 
@@ -267,46 +399,156 @@ class Worker:
         if execution is None or execution.done():
             return False
 
+        logger.info(
+            "Worker task cancellation requested",
+            extra={
+                "task_id": task_id,
+                "assignment_id": assignment_id,
+            }
+        )
+
         execution.cancel()
+
         return True
 
-    # --------------------------------------------------
-    # Queue submission and backpressure
-    # --------------------------------------------------
+    # ==========================================
+    # QUEUE SUBMISSION
+    # ==========================================
 
     async def receive_task(self, task):
+
         if not self._accepting_tasks:
-            raise RuntimeError("Worker is shutting down")
+            raise RuntimeError(
+                "Worker is shutting down"
+            )
 
         await self.task_queue.put(task)
 
-    # --------------------------------------------------
-    # Result storage and correlation
-    # --------------------------------------------------
+        self.metrics["tasks_submitted"] += 1
+
+        logger.debug(
+            "Task accepted by worker",
+            extra={
+                "task_id": (
+                    task.get("task_id")
+                    if isinstance(task, dict)
+                    else None
+                ),
+                "queue_size": self.task_queue.qsize(),
+            }
+        )
+
+    # ==========================================
+    # RESULT STORAGE
+    # ==========================================
 
     def _store_result(self, result):
+
         self.results.append(result)
 
         if result.task_id is not None:
-            self.results_by_task_id[result.task_id] = result
+            self.results_by_task_id[
+                result.task_id
+            ] = result
 
         if result.assignment_id is not None:
             self.results_by_assignment_id[
                 result.assignment_id
             ] = result
 
-    # --------------------------------------------------
-    # Process one queued task
-    # --------------------------------------------------
+    # ==========================================
+    # METRICS UPDATE
+    # ==========================================
 
-    async def process_task(self, task):
+    def _record_execution_result(
+        self,
+        result,
+        duration
+    ):
+
+        self.metrics["active_tasks"] -= 1
+
+        self.metrics["total_execution_time"] += duration
+
+        error = result.error or ""
+
+        details = {
+            "task_id": result.task_id,
+            "assignment_id": result.assignment_id,
+            "duration_seconds": duration,
+        }
+
+        if result.success:
+
+            self.metrics["tasks_completed"] += 1
+
+            logger.info(
+                "Worker task completed",
+                extra=details
+            )
+
+        elif error == "Task was cancelled":
+
+            self.metrics["tasks_cancelled"] += 1
+
+            logger.warning(
+                "Worker task cancelled",
+                extra=details
+            )
+
+        elif "timed out" in error.lower():
+
+            self.metrics["tasks_timed_out"] += 1
+
+            logger.warning(
+                "Worker task timed out",
+                extra=details
+            )
+
+        else:
+
+            self.metrics["tasks_failed"] += 1
+
+            logger.error(
+                "Worker task failed",
+                extra={
+                    **details,
+                    "error": error
+                }
+            )
+
+    # ==========================================
+    # PROCESS ONE TASK
+    # ==========================================
+
+    async def process_task(
+        self,
+        task,
+        *,
+        semaphore_acquired=False
+    ):
+
         execution = None
+        result = None
+
+        started_at = perf_counter()
+
         keys = self._task_keys(task)
 
-        try:
-            execution = asyncio.create_task(self.dispatch(task))
+        self.metrics["tasks_started"] += 1
+        self.metrics["active_tasks"] += 1
 
-            # Store both identifiers for cancellation
+        self.metrics["max_active_tasks"] = max(
+            self.metrics["max_active_tasks"],
+            self.metrics["active_tasks"]
+        )
+
+        try:
+            execution = asyncio.create_task(
+                self.dispatch(task)
+            )
+
+            # Register task and assignment IDs
             for key in keys:
                 self._active_tasks[key] = execution
 
@@ -314,6 +556,7 @@ class Worker:
                 result = await execution
 
             except asyncio.CancelledError:
+
                 task_name = (
                     task.get(
                         "name",
@@ -338,11 +581,15 @@ class Worker:
                     )
                 )
 
-            # Validate before storing the result
+            # Validate before storing
             try:
-                self.validate_result(result, task)
+                self.validate_result(
+                    result,
+                    task
+                )
 
             except Exception as exc:
+
                 task_name = (
                     task.get(
                         "name",
@@ -370,22 +617,45 @@ class Worker:
             self._store_result(result)
 
         finally:
-            # Remove both identifiers from active task tracking
+
+            duration = perf_counter() - started_at
+
+            # Remove active task identifiers
             for key in keys:
+
                 if self._active_tasks.get(key) is execution:
                     self._active_tasks.pop(key, None)
 
-            self.task_queue.task_done()
-            self.semaphore.release()
+            if result is not None:
 
-    # --------------------------------------------------
-    # Worker receive-and-dispatch loop
-    # --------------------------------------------------
+                self._record_execution_result(
+                    result,
+                    duration
+                )
+
+            else:
+
+                self.metrics["active_tasks"] -= 1
+
+            self.task_queue.task_done()
+
+            if semaphore_acquired:
+                self.semaphore.release()
+
+    # ==========================================
+    # WORKER EXECUTION LOOP
+    # ==========================================
 
     async def run(self):
+
         self._run_task = asyncio.current_task()
 
+        logger.info(
+            "Worker execution loop started"
+        )
+
         while True:
+
             await self.semaphore.acquire()
 
             try:
@@ -396,25 +666,90 @@ class Worker:
                 raise
 
             if task is self._STOP:
+
                 self.task_queue.task_done()
                 self.semaphore.release()
+
                 break
 
-            asyncio.create_task(self.process_task(task))
+            asyncio.create_task(
+                self.process_task(
+                    task,
+                    semaphore_acquired=True
+                )
+            )
 
-    # --------------------------------------------------
-    # Graceful shutdown and queue draining
-    # --------------------------------------------------
+        logger.info(
+            "Worker execution loop stopped"
+        )
+
+    # ==========================================
+    # GRACEFUL SHUTDOWN
+    # ==========================================
 
     async def shutdown(self):
+
         if self._shutdown_started:
+
+            await self._shutdown_complete.wait()
+
             return
 
         self._shutdown_started = True
         self._accepting_tasks = False
 
-        # Wait until all accepted tasks have finished
-        await self.task_queue.join()
+        logger.info(
+            "Worker shutdown started"
+        )
 
-        # Tell the run loop to stop
-        await self.task_queue.put(self._STOP)
+        try:
+
+            # If run() was never started,
+            # process accepted tasks directly.
+            if (
+                self._run_task is None
+                or self._run_task.done()
+            ):
+
+                while not self.task_queue.empty():
+
+                    task = await self.task_queue.get()
+
+                    if task is self._STOP:
+                        self.task_queue.task_done()
+                        continue
+
+                    await self.process_task(task)
+
+                self._shutdown_complete.set()
+
+                logger.info(
+                    "Worker shutdown completed"
+                )
+
+                return
+
+            # Wait for all accepted tasks
+            await self.task_queue.join()
+
+            # Send stop signal
+            await self.task_queue.put(self._STOP)
+
+            await self.task_queue.join()
+
+            # Wait for run loop to exit
+            await self._run_task
+
+            self._shutdown_complete.set()
+
+            logger.info(
+                "Worker shutdown completed"
+            )
+
+        except BaseException:
+
+            logger.exception(
+                "Worker shutdown did not complete"
+            )
+
+            raise

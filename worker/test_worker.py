@@ -1,6 +1,7 @@
 
 import asyncio
 import json
+import logging
 
 import pytest
 
@@ -420,7 +421,10 @@ async def test_worker_respects_concurrency_limit():
         for task in tasks:
             await worker.receive_task(task)
 
-        await asyncio.wait_for(worker.task_queue.join(), timeout=3)
+        await asyncio.wait_for(
+            worker.task_queue.join(),
+            timeout=3
+        )
 
         assert maximum_active <= 2
         assert len(worker.results) == 5
@@ -506,7 +510,10 @@ async def test_cancel_running_task():
 
         assert cancelled is True
 
-        await asyncio.wait_for(worker.task_queue.join(), timeout=1)
+        await asyncio.wait_for(
+            worker.task_queue.join(),
+            timeout=1
+        )
 
         assert any(
             result.task_id == "task-40" and not result.success
@@ -555,7 +562,11 @@ async def test_cancelled_task_cleans_up_worker_state():
         await asyncio.wait_for(started.wait(), timeout=1)
 
         await worker.cancel_task("task-41")
-        await asyncio.wait_for(worker.task_queue.join(), timeout=1)
+
+        await asyncio.wait_for(
+            worker.task_queue.join(),
+            timeout=1
+        )
 
         assert worker.task_queue.qsize() == 0
         assert worker.task_queue._unfinished_tasks == 0
@@ -639,6 +650,7 @@ async def test_worker_shutdown_drains_pending_tasks():
     ]
 
     runner = asyncio.create_task(worker.run())
+    await asyncio.sleep(0)
 
     for task in tasks:
         await worker.receive_task(task)
@@ -683,6 +695,8 @@ async def test_simultaneous_tasks_keep_result_ids_correlated():
         assert result.task_id == f"task-{i}"
         assert result.assignment_id == f"assignment-{i}"
         assert result.result == i * 2
+
+
 @pytest.mark.asyncio
 async def test_cancel_running_task_using_assignment_id():
     worker = Worker()
@@ -704,6 +718,7 @@ async def test_cancel_running_task_using_assignment_id():
     }
 
     await worker.receive_task(task)
+
     runner = asyncio.create_task(worker.run())
 
     try:
@@ -732,6 +747,12 @@ async def test_cancel_running_task_using_assignment_id():
             runner,
             return_exceptions=True
         )
+
+
+# ==================================================
+# 13. Registry Tests
+# ==================================================
+
 def test_registry_register_and_get_handler():
     registry = HandlerRegistry()
 
@@ -758,3 +779,447 @@ def test_registry_rejects_missing_handler():
 
     with pytest.raises(ValueError):
         registry.get_handler("unknown")
+
+
+# ==================================================
+# 14. Day 22 - Worker Configuration
+# ==================================================
+
+def test_worker_configuration_defaults():
+    worker = Worker()
+
+    assert worker.get_configuration() == {
+        "max_concurrency": 2,
+        "task_timeout": 5,
+        "max_queue_size": 10,
+    }
+
+
+def test_worker_configuration_custom_values():
+    worker = Worker(
+        max_concurrency=4,
+        task_timeout=12.5,
+        max_queue_size=25
+    )
+
+    assert worker.get_configuration() == {
+        "max_concurrency": 4,
+        "task_timeout": 12.5,
+        "max_queue_size": 25,
+    }
+
+
+@pytest.mark.parametrize(
+    "value",
+    [0, -1, True, 1.5, "2", None]
+)
+def test_worker_rejects_invalid_max_concurrency(value):
+    with pytest.raises(ValueError):
+        Worker(max_concurrency=value)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [0, -1, True, "5", None]
+)
+def test_worker_rejects_invalid_max_queue_size(value):
+    with pytest.raises(ValueError):
+        Worker(max_queue_size=value)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [0, -1, True, float("inf"), float("nan"), "5", None]
+)
+def test_worker_rejects_invalid_task_timeout(value):
+    with pytest.raises(ValueError):
+        Worker(task_timeout=value)
+
+
+# ==================================================
+# 15. Day 23 - Metrics and Logging
+# ==================================================
+
+def make_task(number, name="work", args=None):
+    return {
+        "task_id": f"day22-task-{number}",
+        "assignment_id": f"day22-assignment-{number}",
+        "name": name,
+        "args": args or [],
+        "kwargs": {},
+    }
+
+
+@pytest.mark.asyncio
+async def test_worker_metrics_record_successful_execution():
+    worker = Worker()
+
+    worker.register_handler("work", lambda: "done")
+
+    await worker.receive_task(make_task(1))
+
+    runner = asyncio.create_task(worker.run())
+
+    try:
+        await asyncio.wait_for(
+            worker.task_queue.join(),
+            timeout=2
+        )
+
+        metrics = worker.get_metrics()
+
+        assert metrics["tasks_submitted"] == 1
+        assert metrics["tasks_started"] == 1
+        assert metrics["tasks_completed"] == 1
+        assert metrics["tasks_failed"] == 0
+        assert metrics["active_tasks"] == 0
+        assert metrics["max_active_tasks"] == 1
+        assert metrics["total_execution_time"] >= 0
+        assert metrics["queue_size"] == 0
+
+    finally:
+        await worker.shutdown()
+        await asyncio.wait_for(runner, timeout=2)
+
+
+@pytest.mark.asyncio
+async def test_worker_metrics_record_handler_failure():
+    worker = Worker()
+
+    def fail():
+        raise RuntimeError("planned failure")
+
+    worker.register_handler("work", fail)
+
+    await worker.receive_task(make_task(2))
+
+    runner = asyncio.create_task(worker.run())
+
+    try:
+        await asyncio.wait_for(
+            worker.task_queue.join(),
+            timeout=2
+        )
+
+        metrics = worker.get_metrics()
+
+        assert metrics["tasks_failed"] == 1
+        assert metrics["tasks_completed"] == 0
+
+    finally:
+        await worker.shutdown()
+        await asyncio.wait_for(runner, timeout=2)
+
+
+@pytest.mark.asyncio
+async def test_worker_metrics_record_timeout():
+    worker = Worker(task_timeout=0.03)
+
+    async def slow():
+        await asyncio.sleep(1)
+
+    worker.register_handler("work", slow)
+
+    await worker.receive_task(make_task(3))
+
+    runner = asyncio.create_task(worker.run())
+
+    try:
+        await asyncio.wait_for(
+            worker.task_queue.join(),
+            timeout=2
+        )
+
+        metrics = worker.get_metrics()
+
+        assert metrics["tasks_timed_out"] == 1
+        assert metrics["tasks_completed"] == 0
+        assert metrics["active_tasks"] == 0
+
+    finally:
+        await worker.shutdown()
+        await asyncio.wait_for(runner, timeout=2)
+
+
+@pytest.mark.asyncio
+async def test_worker_metrics_record_cancellation():
+    worker = Worker()
+
+    started = asyncio.Event()
+
+    async def slow():
+        started.set()
+        await asyncio.sleep(10)
+
+    worker.register_handler("work", slow)
+
+    await worker.receive_task(make_task(4))
+
+    runner = asyncio.create_task(worker.run())
+
+    try:
+        await asyncio.wait_for(started.wait(), timeout=2)
+
+        cancelled = await worker.cancel_task(
+            task_id="day22-task-4"
+        )
+
+        assert cancelled is True
+
+        await asyncio.wait_for(
+            worker.task_queue.join(),
+            timeout=2
+        )
+
+        metrics = worker.get_metrics()
+
+        assert metrics["tasks_cancelled"] == 1
+        assert metrics["active_tasks"] == 0
+
+    finally:
+        await worker.shutdown()
+        await asyncio.wait_for(runner, timeout=2)
+
+
+@pytest.mark.asyncio
+async def test_worker_logs_task_completion(caplog):
+    worker = Worker()
+
+    worker.register_handler("work", lambda: "done")
+
+    with caplog.at_level(
+        logging.INFO,
+        logger="meshweaver.worker"
+    ):
+        await worker.receive_task(make_task(5))
+
+        runner = asyncio.create_task(worker.run())
+
+        try:
+            await asyncio.wait_for(
+                worker.task_queue.join(),
+                timeout=2
+            )
+
+        finally:
+            await worker.shutdown()
+            await asyncio.wait_for(runner, timeout=2)
+
+    assert "Worker task completed" in caplog.text
+
+
+# ==================================================
+# 16. Day 24 - Shutdown During Active Execution
+# ==================================================
+
+@pytest.mark.asyncio
+async def test_worker_shutdown_waits_for_active_task():
+    worker = Worker(max_concurrency=2)
+
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def controlled():
+        started.set()
+        await release.wait()
+        return "finished"
+
+    worker.register_handler("work", controlled)
+
+    await worker.receive_task(make_task(10))
+
+    runner = asyncio.create_task(worker.run())
+
+    try:
+        await asyncio.wait_for(started.wait(), timeout=2)
+
+        shutdown_task = asyncio.create_task(
+            worker.shutdown()
+        )
+
+        await asyncio.sleep(0.02)
+
+        assert not shutdown_task.done()
+        assert worker._accepting_tasks is False
+
+        with pytest.raises(
+            RuntimeError,
+            match="shutting down"
+        ):
+            await worker.receive_task(make_task(11))
+
+        release.set()
+
+        await asyncio.wait_for(shutdown_task, timeout=2)
+        await asyncio.wait_for(runner, timeout=2)
+
+        assert len(worker.results) == 1
+        assert worker.results[0].success is True
+        assert worker.results[0].result == "finished"
+        assert worker.metrics["active_tasks"] == 0
+        assert worker.task_queue.qsize() == 0
+
+    finally:
+        release.set()
+
+        if not worker._shutdown_complete.is_set():
+            await worker.shutdown()
+
+        if not runner.done():
+            await asyncio.wait_for(runner, timeout=2)
+
+
+@pytest.mark.asyncio
+async def test_worker_shutdown_without_run_loop_drains_accepted_tasks():
+    worker = Worker()
+
+    worker.register_handler(
+        "work",
+        lambda value: value + 1
+    )
+
+    await worker.receive_task(
+        make_task(12, args=[41])
+    )
+
+    await asyncio.wait_for(
+        worker.shutdown(),
+        timeout=2
+    )
+
+    assert len(worker.results) == 1
+    assert worker.results[0].result == 42
+    assert worker.task_queue.qsize() == 0
+    assert worker.metrics["tasks_completed"] == 1
+
+
+# ==================================================
+# 17. Day 25 - Stress Testing
+# ==================================================
+
+@pytest.mark.asyncio
+async def test_worker_stress_many_tasks_respects_concurrency():
+    limit = 3
+    total = 30
+
+    worker = Worker(
+        max_concurrency=limit,
+        max_queue_size=total,
+        task_timeout=3
+    )
+
+    active = 0
+    maximum_active = 0
+
+    async def work(value):
+        nonlocal active, maximum_active
+
+        active += 1
+
+        maximum_active = max(
+            maximum_active,
+            active
+        )
+
+        try:
+            await asyncio.sleep(0.01)
+            return value * 10
+
+        finally:
+            active -= 1
+
+    worker.register_handler("work", work)
+
+    runner = asyncio.create_task(worker.run())
+
+    try:
+        for number in range(total):
+            await worker.receive_task(
+                make_task(
+                    number,
+                    args=[number]
+                )
+            )
+
+        await asyncio.wait_for(
+            worker.task_queue.join(),
+            timeout=5
+        )
+
+        assert maximum_active <= limit
+        assert len(worker.results) == total
+        assert worker.metrics["tasks_completed"] == total
+        assert worker.metrics["active_tasks"] == 0
+
+        for number in range(total):
+            result = worker.results_by_task_id[
+                f"day22-task-{number}"
+            ]
+
+            assert result.assignment_id == (
+                f"day22-assignment-{number}"
+            )
+
+            assert result.result == number * 10
+
+            assert worker.results_by_assignment_id[
+                f"day22-assignment-{number}"
+            ] is result
+
+    finally:
+        await worker.shutdown()
+        await asyncio.wait_for(runner, timeout=2)
+
+
+@pytest.mark.asyncio
+async def test_worker_stress_mixed_success_and_failure_results():
+    worker = Worker(
+        max_concurrency=3,
+        max_queue_size=10,
+        task_timeout=1
+    )
+
+    def maybe_fail(value):
+        if value % 2:
+            raise ValueError(f"bad value: {value}")
+
+        return value
+
+    worker.register_handler("mixed", maybe_fail)
+
+    runner = asyncio.create_task(worker.run())
+
+    try:
+        for number in range(10):
+            await worker.receive_task(
+                make_task(
+                    100 + number,
+                    name="mixed",
+                    args=[number]
+                )
+            )
+
+        await asyncio.wait_for(
+            worker.task_queue.join(),
+            timeout=3
+        )
+
+        assert len(worker.results) == 10
+        assert worker.metrics["tasks_completed"] == 5
+        assert worker.metrics["tasks_failed"] == 5
+        assert worker.metrics["active_tasks"] == 0
+
+        for number in range(10):
+            result = worker.results_by_task_id[
+                f"day22-task-{100 + number}"
+            ]
+
+            assert result.success is (number % 2 == 0)
+
+            assert result.assignment_id == (
+                f"day22-assignment-{100 + number}"
+            )
+
+    finally:
+        await worker.shutdown()
+        await asyncio.wait_for(runner, timeout=2)
