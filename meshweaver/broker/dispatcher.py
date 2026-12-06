@@ -24,7 +24,7 @@ Design notes & integration boundaries:
     - Network ACK loss can cause repeat execution (at-least-once semantics,
       not exactly-once).
 """
-
+import logging
 import math
 from collections import Counter
 from dataclasses import dataclass, field, replace
@@ -46,6 +46,7 @@ from .models import Task, TaskStatus, TaskValidationError
 from .peers import PeerInfo
 from .scheduler import LeastLoadedScheduler
 
+logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class Assignment:
@@ -242,6 +243,15 @@ class DispatchBroker(Broker):
                     error="Attempt limit exhausted before dispatch.",
                 )
                 self._persist_task_status(task)
+                logger.warning(
+                    "Task %s failed: attempt limit exhausted before dispatch (%d/%d)",
+                    task.task_id,
+                    task.attempt_count,
+                    task.max_attempts,
+
+
+
+                )
                 continue
 
             task.transition_to(TaskStatus.ASSIGNING)
@@ -266,6 +276,16 @@ class DispatchBroker(Broker):
             except StorageError:
                 self._rollback_unconfirmed_assignment(assignment)
                 raise
+
+            logger.info(
+                "Assignment %s created: task=%s peer=%s attempt=%d/%d pending=%d",
+                assignment.assignment_id,
+                task.task_id,
+                assignment.peer_id,
+                assignment.attempt_number,
+                task.max_attempts,
+                self.pending_count(),
+            )
 
             return assignment
 
@@ -294,6 +314,13 @@ class DispatchBroker(Broker):
         try:
             await transport.send_message(assignment.peer_id, message)
         except Exception as exc:
+            logger.warning(
+                "Dispatch failed: assignment=%s task=%s peer=%s error=%s",
+                 assignment.assignment_id,
+                 assignment.task_id,
+                 assignment.peer_id,
+                 exc,   
+            )
             self._rollback_unconfirmed_assignment(
                 assignment,
                 error=f"Dispatch failed: {exc}",
@@ -428,15 +455,36 @@ class DispatchBroker(Broker):
         task.last_error = reason
 
         if self._expire_task_if_due(task):
+            logger.warning(
+                "Task %s expired after assignment %s failed: %s",
+                task.task_id,
+                assignment_id,
+                reason,
+            )
             return True
 
         if task.attempt_count >= task.max_attempts:
             task.transition_to(TaskStatus.FAILED, error=reason)
             self._persist_task_status(task)
+            logger.warning(
+                "Task %s failed permanently after %d/%d attempts: %s",
+                task.task_id,
+                task.attempt_count,
+                task.max_attempts,
+                reason,
+            )
             return True
 
         task.transition_to(TaskStatus.RETRY_WAIT, error=reason)
         self.requeue_retry_task(task.task_id)
+        logger.info(
+            "Task %s scheduled for retry after attempt %d/%d: %s",
+            task.task_id,
+            task.attempt_count,
+            task.max_attempts,
+            reason,
+        )
+
         return True
 
     def process_ack_timeouts(self) -> int:
@@ -466,6 +514,13 @@ class DispatchBroker(Broker):
             if task.status != TaskStatus.ASSIGNING:
                 self._ack_deadlines.pop(assignment_id, None)
                 continue
+
+            logger.warning(
+                "ACK timeout: assignment=%s task=%s peer=%s",
+                assignment_id,
+                assignment.task_id,
+                assignment.peer_id,
+            )
 
             handled = self.fail_assignment(
                 assignment_id,
