@@ -83,12 +83,12 @@ broker.fail_assignment(
   Naive datetimes raise `TaskValidationError`.
 - A task already past its deadline at submission is not enqueued.
 - Queued or retrying tasks past their deadline become `EXPIRED`
-  (`process_expired_tasks`-style sweeps and the checks inside
-  `requeue_retry_task` and `fail_assignment`).
+(`expire_overdue_tasks()` sweeps and the checks inside
+`requeue_retry_task` and `fail_assignment`).
 
 ## Deduplication
 
-Idempotent submission methods (`submit_task_once...`) return the existing
+Idempotent submission methods (`submit_task_once` and `submit_task_once_with_deadline`) return the existing
 task when the same idempotency key is submitted again, so a task is not
 registered or executed twice. Retries reuse the same task and never create
 a duplicate.
