@@ -1,3 +1,4 @@
+
 """FastAPI adapter. Run from repo root: uvicorn web.app:app --port 8000."""
 
 import os
@@ -80,7 +81,7 @@ def create_app(db_path="data/meshweaver_web.db", max_concurrency=2):
             "status": "ok",
             "python": sys.version.split()[0],
             "transport": "local in-process (TCP/P2P networking not implemented)",
-            "worker_handlers": sorted(svc().worker.handlers),
+            "worker_handlers": sorted(handlers.HANDLERS),
         }
 
     @app.get("/api/handlers")
