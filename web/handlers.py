@@ -1,62 +1,66 @@
 
-"""Demo task handlers registered on the existing worker.Worker."""
+"""Built-in task handlers exposed by the MeshWeaver dashboard."""
 
 import asyncio
 import math
+from typing import Any
 
 MAX_WAIT = 10
 
 
 # ---------- Number validation ----------
 
-def _num(v):
+def _num(value):
     return (
-        isinstance(v, (int, float))
-        and not isinstance(v, bool)
-        and math.isfinite(v)
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
     )
 
 
 # ---------- Task handlers ----------
 
-async def add_numbers(*n):
-    return sum(n)
+def add_numbers(*numbers: float) -> float:
+    return sum(numbers)
 
 
-async def multiply_numbers(*n):
+def multiply_numbers(*numbers: float) -> float:
     result = 1
-    for x in n:
-        result *= x
+    for number in numbers:
+        result *= number
     return result
 
 
-async def echo(*a):
-    return a[0] if len(a) == 1 else list(a)
+def echo(*args: Any) -> Any:
+    return args[0] if len(args) == 1 else list(args)
 
 
-async def calculate_average(*n):
-    if not n:
-        raise ValueError("calculate_average needs at least one number")
-    return sum(n) / len(n)
+def calculate_average(*numbers: float) -> float:
+    if not numbers:
+        raise ValueError("At least one number is required.")
+    return sum(numbers) / len(numbers)
 
 
-async def wait_and_echo(seconds, message=""):
+async def wait_and_echo(seconds: float, message: Any = "") -> Any:
+    if not _num(seconds) or not 0 <= seconds <= MAX_WAIT:
+        raise ValueError(
+            f"Wait duration must be between 0 and {MAX_WAIT} seconds."
+        )
+
     await asyncio.sleep(seconds)
     return message
 
 
-# ---------- New report generation handler ----------
-
-async def generate_report(title, content):
+async def generate_report(title: str, content: str) -> str:
     report = f"""
 ================================
-        {title}
+       {title}
 ================================
 
 {content}
 
 ================================
-       End of Report
+      End of Report
 ================================
 """
     return report
@@ -65,123 +69,123 @@ async def generate_report(title, content):
 # ---------- Argument validators ----------
 
 def _numbers(args):
-    if not args or not all(_num(a) for a in args):
-        raise ValueError("expects one or more numbers")
+    if not args or not all(_num(value) for value in args):
+        raise ValueError("Expects one or more numbers.")
 
 
 def _free(args):
     # Empty arguments are allowed so calculate_average
     # can demonstrate the FAILED execution path.
-    if not all(_num(a) for a in args):
-        raise ValueError("expects numbers")
+    if not all(_num(value) for value in args):
+        raise ValueError("Expects numbers.")
 
 
 def _echo(args):
     if not args:
-        raise ValueError("echo expects at least one argument")
+        raise ValueError("echo expects at least one argument.")
 
     if not all(
-        a is None or isinstance(a, (str, int, float, bool))
-        for a in args
+        value is None or isinstance(value, (str, int, float, bool))
+        for value in args
     ):
-        raise ValueError("echo accepts JSON scalars only")
+        raise ValueError("echo accepts JSON scalars only.")
 
 
 def _wait(args, kwargs=None):
     kwargs = kwargs or {}
 
     if set(kwargs) - {"message"}:
-        raise ValueError(
-            "wait_and_echo accepts only the 'message' keyword"
-        )
+        raise ValueError("wait_and_echo accepts only the 'message' keyword.")
 
     if not 1 <= len(args) <= 2:
-        raise ValueError("expects seconds and an optional message")
+        raise ValueError("Expects seconds and an optional message.")
 
     if not _num(args[0]) or not 0 <= args[0] <= MAX_WAIT:
-        raise ValueError(
-            f"seconds must be between 0 and {MAX_WAIT}"
-        )
+        raise ValueError(f"Seconds must be between 0 and {MAX_WAIT}.")
 
     if len(args) == 2 and "message" in kwargs:
         raise ValueError(
-            "message cannot be provided both positionally and by keyword"
+            "message cannot be provided both positionally and by keyword."
         )
 
     message = args[1] if len(args) == 2 else kwargs.get("message", "")
 
     if not isinstance(message, str):
-        raise ValueError("message must be a string")
+        raise ValueError("message must be a string.")
 
-
-# ---------- New report validation ----------
 
 def _report(args, kwargs=None):
     kwargs = kwargs or {}
 
     if args:
-        raise ValueError(
-            "generate_report accepts keyword arguments only"
-        )
+        raise ValueError("generate_report accepts keyword arguments only.")
 
     if set(kwargs) != {"title", "content"}:
         raise ValueError(
-            "generate_report requires 'title' and 'content' keywords only"
+            "generate_report requires 'title' and 'content' keywords only."
         )
 
     if not isinstance(kwargs["title"], str) or not kwargs["title"].strip():
-        raise ValueError("title must be a non-empty string")
+        raise ValueError("title must be a non-empty string.")
 
     if not isinstance(kwargs["content"], str) or not kwargs["content"].strip():
-        raise ValueError("content must be a non-empty string")
+        raise ValueError("content must be a non-empty string.")
 
 
-# ---------- Handler registry ----------
+# ---------- Dashboard handler registry ----------
+# Format: name -> (handler, version, description)
 
 HANDLERS = {
     "add_numbers": (
         add_numbers,
-        _numbers,
-        "Sum of numbers"
+        "1.0",
+        "Add supplied numbers",
     ),
-
     "multiply_numbers": (
         multiply_numbers,
-        _numbers,
-        "Product of numbers"
+        "1.0",
+        "Multiply supplied numbers",
     ),
-
     "echo": (
         echo,
-        _echo,
-        "Return the argument(s)"
+        "1.0",
+        "Return the supplied argument(s)",
     ),
-
     "calculate_average": (
         calculate_average,
-        _free,
-        "Average (fails if no numbers)"
+        "1.0",
+        "Calculate the average of supplied numbers",
     ),
-
     "wait_and_echo": (
         wait_and_echo,
-        _wait,
-        f"Wait N seconds (max {MAX_WAIT}), then echo"
+        "1.0",
+        f"Wait up to {MAX_WAIT} seconds and return a message",
     ),
-
     "generate_report": (
         generate_report,
-        _report,
-        "Generate a formatted text report"
+        "1.0",
+        "Generate a formatted text report",
     ),
+}
+
+
+# ---------- Validator registry ----------
+
+VALIDATORS = {
+    "add_numbers": _numbers,
+    "multiply_numbers": _numbers,
+    "echo": _echo,
+    "calculate_average": _free,
+    "wait_and_echo": _wait,
+    "generate_report": _report,
 }
 
 
 # ---------- Worker registration ----------
 
 def register_all(worker):
-    for name, (fn, _, _) in HANDLERS.items():
-        worker.register_handler(name, fn)
+    for name, (handler, _version, _description) in HANDLERS.items():
+        worker.register_handler(name, handler)
 
 
 # ---------- Task validation ----------
@@ -194,16 +198,12 @@ def validate(name, args, kwargs=None):
             f"Unknown task '{name}'. Available: {', '.join(HANDLERS)}"
         )
 
-    if name == "wait_and_echo":
-        _wait(args, kwargs)
+    VALIDATORS[name](args, kwargs) if name in ("wait_and_echo", "generate_report") else (
+        _reject_kwargs(name, kwargs),
+        VALIDATORS[name](args),
+    )
 
-    elif name == "generate_report":
-        _report(args, kwargs)
 
-    else:
-        if kwargs:
-            raise ValueError(
-                f"{name} does not accept keyword arguments"
-            )
-
-        HANDLERS[name][1](args)
+def _reject_kwargs(name, kwargs):
+    if kwargs:
+        raise ValueError(f"{name} does not accept keyword arguments.")

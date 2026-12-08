@@ -200,6 +200,33 @@ class TestDatabase(unittest.TestCase):
         self.assertIsNotNone(task)
         self.assertEqual(task["deadline_at"], deadline)
 
+    def test_task_error_persists_after_database_restart(self):
+        error_message = "ValueError: Unsupported operation"
+
+        self.db.add_task(
+            "task-error",
+            "calculation",
+            '{"value": 10}',
+        )
+
+        self.db.update_task(
+            "task-error",
+            "failed",
+            last_error=error_message,
+        )
+
+        # A status update without last_error must preserve the saved error.
+        self.db.update_task("task-error", "failed")
+
+        restarted_db = Database(self.db.database_path)
+        restarted_db.initialize()
+
+        task = restarted_db.get_task("task-error")
+
+        self.assertIsNotNone(task)
+        self.assertEqual(task["status"], "failed")
+        self.assertEqual(task["last_error"], error_message)
+
     def test_delete_task(self):
         self.db.add_task("task-1", "calculation", '{"value": 10}')
 
@@ -219,7 +246,7 @@ class TestDatabase(unittest.TestCase):
 
             self.assertEqual(
                 [row["version"] for row in versions],
-                [1, 2],
+                [1, 2, 3],
             )
         finally:
             connection.close()
@@ -234,7 +261,7 @@ class TestDatabase(unittest.TestCase):
                 "SELECT COUNT(*) FROM schema_migrations"
             ).fetchone()[0]
 
-            self.assertEqual(count, 2)
+            self.assertEqual(count, 3)
         finally:
             connection.close()
 
@@ -298,7 +325,8 @@ class TestDatabase(unittest.TestCase):
                 ).fetchall()
             ]
 
-            self.assertEqual(version, 2)
+            self.assertEqual(version, 3)
+            self.assertIn("last_error", columns)
             self.assertIn("deadline_at", columns)
             self.assertIsNotNone(task)
             self.assertIsNone(task["deadline_at"])

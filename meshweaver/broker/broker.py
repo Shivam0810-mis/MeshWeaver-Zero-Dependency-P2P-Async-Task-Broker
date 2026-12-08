@@ -820,6 +820,7 @@ class Broker:
 
                 task.task_id = record["task_id"]
                 task.status = TaskStatus(record["status"])
+                task.last_error = record.get("last_error")
 
                 created_at = datetime.fromisoformat(record["created_at"])
                 updated_at = datetime.fromisoformat(record["updated_at"])
