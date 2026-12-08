@@ -10,7 +10,7 @@ export default function WorkerPanel({ workers }) {
           </div>
           <dl className="mt-3 grid grid-cols-2 sm:grid-cols-3 gap-3 text-sm">
             {[['Running', `${w.running} / ${w.max_concurrency}`], ['Assigned', w.assigned], ['Completed', w.completed], ['Failed', w.failed],
-            ['Peak concurrent', w.peak_concurrent_running], ['Online', w.is_online ? 'Yes' : 'No']].map(([k, v]) => (
+              ['Peak concurrent', w.peak_concurrent_running], ['Task timeout', `${w.task_timeout_seconds}s`]].map(([k, v]) => (
               <div key={k}><dt className="text-xs text-mute">{k}</dt><dd className="font-semibold tabular-nums">{v}</dd></div>
             ))}
           </dl>
