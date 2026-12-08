@@ -50,12 +50,6 @@ class Database:
                 ADD COLUMN deadline_at TEXT
                 """
             ],
-            3: [
-                """
-                ALTER TABLE tasks
-                ADD COLUMN last_error TEXT
-                """
-            ],
         }
     
     def initialize(self) -> None:
@@ -272,7 +266,6 @@ class Database:
         assigned_peer_id: str = None,
         result: str = None,
         deadline_at: str = None,
-        last_error: str = None,
     ) -> bool:
         """Update an existing task."""
         connection = self.get_connection()
@@ -285,11 +278,10 @@ class Database:
                     assigned_peer_id = COALESCE(?, assigned_peer_id),
                     result = COALESCE(?, result),
                     deadline_at = COALESCE(?, deadline_at),
-                    last_error = COALESCE(?, last_error),
                     updated_at = CURRENT_TIMESTAMP
                 WHERE task_id = ?
                 """,
-                (status, assigned_peer_id, result, deadline_at, last_error, task_id),
+                (status, assigned_peer_id, result, deadline_at, task_id),
             )
             connection.commit()
 

@@ -20,7 +20,7 @@ function TaskDetail({ id }) {
       <div className="flex flex-wrap items-center gap-2"><StatusBadge status={t.status} /><span className="font-mono text-xs text-mute break-all">{t.task_id}</span>{done && <span className="text-xs text-mute">(final state)</span>}</div>
       <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div><dt className="text-xs text-mute">Handler</dt><dd className="font-mono">{t.name}({t.args.map(show).join(', ')})</dd></div>
-        <div><dt className="text-xs text-mute">Worker</dt><dd className="font-mono">{t.worker_id || 'not assigned yet'}</dd></div>
+        <div><dt className="text-xs text-mute">Worker</dt><dd className="font-mono">{t.worker || 'not assigned yet'}</dd></div>
       </dl>
       {t.status === 'COMPLETED' && <div><p className="text-xs text-mute">Result</p><pre className="mt-1 p-3 rounded-lg bg-bg2 text-emerald-300 font-mono overflow-x-auto">{JSON.stringify(t.result, null, 2)}</pre></div>}
       {t.error && <div><p className="text-xs text-mute">Error</p><pre role="alert" className="mt-1 p-3 rounded-lg bg-bg2 text-red-300 font-mono whitespace-pre-wrap">{t.error}</pre></div>}

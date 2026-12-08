@@ -45,11 +45,11 @@ export default function Dashboard() {
         {state === 'connected' && (
           <>
             <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
-              <StatCard label="Total" value={data.stats.total_tasks} />
-              <StatCard label="Pending" value={data.stats.pending_tasks} tone="text-amber-300" hint="queued tasks" />
-              <StatCard label="Running" value={data.stats.running_tasks} tone="text-violet-300" />
-              <StatCard label="Completed" value={data.stats.completed_tasks} tone="text-emerald-300" />
-              <StatCard label="Failed" value={data.stats.failed_tasks} tone="text-red-300" hint={data.stats.expired_tasks ? `${data.stats.expired_tasks} expired` : undefined} />
+              <StatCard label="Total" value={data.stats.total} />
+              <StatCard label="Pending" value={data.stats.pending} tone="text-amber-300" hint="queued or being assigned" />
+              <StatCard label="Running" value={data.stats.running} tone="text-violet-300" />
+              <StatCard label="Completed" value={data.stats.completed} tone="text-emerald-300" />
+              <StatCard label="Failed" value={data.stats.failed} tone="text-red-300" hint={data.stats.expired ? `${data.stats.expired} expired` : undefined} />
             </div>
             <div className="grid lg:grid-cols-2 gap-6">
               <TaskForm handlers={data.handlers} onSubmitted={onSubmitted} />
