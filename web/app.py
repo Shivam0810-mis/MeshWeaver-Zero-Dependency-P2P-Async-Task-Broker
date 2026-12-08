@@ -1,10 +1,11 @@
+
 """FastAPI adapter. Run from repo root: uvicorn web.app:app --port 8000."""
 
 import os
 import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, List, Dict
+from typing import Any, Dict, List
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -80,7 +81,7 @@ def create_app(db_path="data/meshweaver_web.db", max_concurrency=2):
             "status": "ok",
             "python": sys.version.split()[0],
             "transport": "local in-process (TCP/P2P networking not implemented)",
-            "worker_handlers": sorted(svc().worker.handlers),
+            "worker_handlers": sorted(handlers.HANDLERS),
         }
 
     @app.get("/api/handlers")
@@ -128,37 +129,5 @@ def create_app(db_path="data/meshweaver_web.db", max_concurrency=2):
 
     return app
 
-
-app = create_app()
-    app = FastAPI(title="MeshWeaver Web API", lifespan=lifespan)
-    origins = os.getenv("MESHWEAVER_CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",")
-    app.add_middleware(CORSMiddleware, allow_origins=[o.strip() for o in origins], allow_methods=["GET", "POST"], allow_headers=["Content-Type"])
-    svc = lambda: app.state.svc
-
-    @app.get("/api/health")
-    async def health():
-        return {"status": "ok", "python": sys.version.split()[0], "transport": "local in-process (TCP/P2P networking not implemented)",
-                "worker_handlers": sorted(svc().worker.handlers)}
-    @app.get("/api/handlers")
-    async def list_handlers():
-        return [{"name": n, "description": d} for n, (_, _v, d) in handlers.HANDLERS.items()]
-    @app.get("/api/dashboard/stats")
-    async def stats(): return await svc().stats()
-    @app.post("/api/tasks", status_code=202)
-    async def submit(body: TaskCreate):
-        try: tid = await svc().submit(body.task_name.strip(), body.args,body.kwargs)
-        except (ValueError, TaskValidationError) as e: raise HTTPException(422, str(e))
-        except StorageError as e: raise HTTPException(500, str(e))
-        return await svc().task(tid)
-    @app.get("/api/tasks")
-    async def tasks(): return await svc().tasks()
-    @app.get("/api/tasks/{task_id}")
-    async def task(task_id: str):
-        t = await svc().task(task_id)
-        if t is None: raise HTTPException(404, f"Task not found: {task_id}")
-        return t
-    @app.get("/api/workers")
-    async def workers(): return await svc().workers()
-    return app
 
 app = create_app()
