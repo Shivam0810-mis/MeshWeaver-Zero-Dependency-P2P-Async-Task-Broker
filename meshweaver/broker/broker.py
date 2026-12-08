@@ -3,6 +3,7 @@
 import json
 from datetime import datetime, timezone
 
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from ..core.errors import StorageError
@@ -16,6 +17,9 @@ from .models import (
 )
 from .queue import InMemoryTaskQueue
 from .scheduler import scheduler
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 def _validate_json_value(value: Any, path: str) -> None:
@@ -74,6 +78,7 @@ def _canonical_payload_fingerprint(
                     deadline_at.isoformat()
                     if deadline_at is not None
                     else None
+                    deadline_at.isoformat() if deadline_at is not None else None
                 ),
             },
             allow_nan=False,
@@ -88,6 +93,7 @@ def _canonical_payload_fingerprint(
 
 class Broker:
     """Manage task registration, validation, deadlines, pending queue, storage, and lookup.
+    """Manages task registration, validation, deadlines, pending queue, storage, and lookup.
 
     Note on deduplication:
         submit_task_once / submission_key performs local in-memory
@@ -121,6 +127,56 @@ class Broker:
 
         if self._database is not None:
             self._restore_tasks()
+        self._clock: Callable[[], datetime] = (
+            clock if clock is not None else (lambda: datetime.now(timezone.utc))
+        )
+
+    def _utc_now(self) -> datetime:
+        return normalize_deadline(self._clock())
+
+    def _persist_task_status(self, task: Task) -> None:
+        """Persist updated task status when a database backend is attached."""
+        if self._database is not None and hasattr(self._database, "update_task"):
+            try:
+                self._database.update_task(
+                    task_id=task.task_id,
+                    status=task.status.value,
+                )
+            except Exception as exc:
+                raise StorageError(
+                    f"Could not persist status for task {task.task_id}: {exc}"
+                ) from exc
+
+    def _expire_task_if_due(
+        self,
+        task: Task,
+        *,
+        now: Optional[datetime] = None,
+    ) -> bool:
+        """Expire a non-terminal task if its deadline has passed.
+
+        Returns True when the task is expired (either already EXPIRED or
+        transitioned to EXPIRED by this call).
+        """
+        if task.status == TaskStatus.EXPIRED:
+            return True
+        if task.is_terminal or task.deadline_at is None:
+            return False
+
+        current_time = (
+            self._utc_now() if now is None else normalize_deadline(now)
+        )
+        if current_time < task.deadline_at:
+            return False
+
+        task.transition_to(
+            TaskStatus.EXPIRED,
+            error="Task deadline expired.",
+        )
+
+        self._persist_task_status(task)
+
+        return True
 
 
     def _utc_now(self) -> datetime:
@@ -204,6 +260,7 @@ class Broker:
         deadline_at: Optional[datetime] = None,
     ) -> Task:
         """Validate, persist, register, and enqueue a task unless expired."""
+        """Validate, persist, register, and enqueue a task (unless already expired)."""
 
         if not isinstance(name, str) or not name.strip():
             raise TaskValidationError(
@@ -246,6 +303,7 @@ class Broker:
             normalize_deadline(deadline_at)
             if deadline_at is not None
             else None
+            normalize_deadline(deadline_at) if deadline_at is not None else None
         )
 
         fingerprint = _canonical_payload_fingerprint(
@@ -293,6 +351,11 @@ class Broker:
             normalized_deadline is not None
             and self._utc_now() >= normalized_deadline
         ):
+            deadline_at=deadline_at,
+            deadline_at=normalized_deadline,
+        )
+
+        if normalized_deadline is not None and self._utc_now() >= normalized_deadline:
             task.transition_to(
                 TaskStatus.EXPIRED,
                 error="Task deadline expired before enqueue.",
@@ -350,6 +413,22 @@ class Broker:
             name,
             args=args,
             kwargs=kwargs,
+        )
+
+    def submit_task_with_deadline(
+        self,
+        deadline_at: datetime,
+        name: str,
+        *args: Any,
+        **kwargs: Any,
+    ) -> Task:
+        """Submit a task with a required timezone-aware deadline."""
+        normalized_deadline = normalize_deadline(deadline_at)
+        return self.register_task(
+            name,
+            args=args,
+            kwargs=kwargs,
+            deadline_at=normalized_deadline,
         )
 
     def submit_task_with_deadline(
@@ -423,6 +502,7 @@ class Broker:
 
     def has_submission_key(self, submission_key: str) -> bool:
         """Return True if submission_key is already registered locally."""
+        """Return True if ``submission_key`` is already registered locally."""
         if not isinstance(submission_key, str) or not submission_key.strip():
             return False
         return submission_key.strip() in self._submission_keys
@@ -439,6 +519,12 @@ class Broker:
         if entry is None:
             return None
 
+        """Return the task registered under ``submission_key``, or None."""
+        if not isinstance(submission_key, str) or not submission_key.strip():
+            return None
+        entry = self._submission_keys.get(submission_key.strip())
+        if entry is None:
+            return None
         task_id, _ = entry
         return self._tasks.get(task_id)
 
@@ -495,6 +581,7 @@ class Broker:
 
         expired: List[Task] = []
 
+        expired: List[Task] = []
         for task in self._tasks.values():
             if not task.is_terminal and self._expire_task_if_due(
                 task,
@@ -530,6 +617,8 @@ class Broker:
             if task.is_terminal or self._expire_task_if_due(task):
                 continue
 
+            if task.is_terminal or self._expire_task_if_due(task):
+                continue
             return task
 
     def requeue_retry_task(
@@ -542,6 +631,11 @@ class Broker:
 
         Returns False if the task is not in RETRY_WAIT, has expired,
         or has exhausted its maximum attempts.
+        """Transition a ``RETRY_WAIT`` task back to ``QUEUED`` and enqueue it.
+
+        Returns False (without enqueueing) if the task is not in ``RETRY_WAIT``,
+        has passed its deadline (marked ``EXPIRED``), or has exhausted
+        ``max_attempts`` (marked ``FAILED``).
         """
         task = self.get_task(task_id)
 
@@ -585,6 +679,31 @@ class Broker:
             raise
 
         self.requeue_task(task.task_id, front=front)
+            logger.warning("Task %s expired before retry requeue", task_id)
+            return False
+
+        if task.attempt_count >= task.max_attempts:
+            task.transition_to(TaskStatus.FAILED)
+            self._persist_task_status(task)
+            logger.warning(
+                "Task %s failed: retries exhausted (%d/%d)",
+                task_id,
+                task.attempt_count,
+                task.max_attempts,
+            )
+
+
+            return False
+
+        task.transition_to(TaskStatus.QUEUED)
+        self._persist_task_status(task)
+        self.requeue_task(task.task_id, front=front)
+        logger.info(
+            "Task %s requeued for retry (attempt %d/%d)",
+            task_id,
+            task.attempt_count,
+            task.max_attempts,
+        )
         return True
 
     def requeue_task(

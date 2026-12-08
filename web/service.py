@@ -1,307 +1,623 @@
-﻿
-"""Local asynchronous execution service for the MeshWeaver dashboard."""
+
+"""Adapter between FastAPI and the existing DispatchBroker / Worker / Database."""
 
 import asyncio
 import json
-from datetime import datetime, timezone
-from pathlib import Path
-from typing import Any
+import logging
 
-from meshweaver.broker import Broker, TaskStatus
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+
+from meshweaver.broker import (
+    ALLOWED_TRANSITIONS,
+    DispatchBroker,
+    PeerInfo,
+    TaskStatus,
+)
+from meshweaver.core.errors import StorageError
+from meshweaver.models.enums import MessageType
+from meshweaver.models.message import Message
 from meshweaver.storage.database import Database
 
-from .handlers import HANDLERS
+from worker.worker import Worker
 
+from . import handlers
+from .transport import LocalInProcessTransport
+
+
+log = logging.getLogger("meshweaver.web")
+
+PEER_ID = "local-worker"
+
+TERMINAL = {"COMPLETED", "FAILED", "EXPIRED"}
+
+PENDING = {"QUEUED", "ASSIGNING", "ASSIGNED", "RETRY_WAIT"}
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+# ==========================================================
+# WEB BROKER
+# ==========================================================
+
+class WebBroker(DispatchBroker):
+    """Adds TASK_FAILED handling to the existing DispatchBroker."""
+
+    def fail(self, assignment_id, peer_id, error):
+        assignment = self._matches(assignment_id, peer_id)
+
+        if assignment is None:
+            return False
+
+        task = self.get_task(assignment.task_id)
+
+        if task.status not in (
+            TaskStatus.ASSIGNING,
+            TaskStatus.ASSIGNED,
+            TaskStatus.RUNNING,
+        ):
+            return False
+
+        task.transition_to(TaskStatus.FAILED, error=error)
+
+        self._release_reservation(peer_id)
+        del self._active[assignment_id]
+
+        return True
+
+    def handle_message(self, message):
+        if message.message_type == MessageType.TASK_FAILED:
+            return self.fail(
+                message.payload.get("assignment_id", ""),
+                message.sender_id,
+                str(message.payload.get("error", "failed")),
+            )
+
+        return super().handle_message(message)
+
+
+# ==========================================================
+# TASK SERVICE
+# ==========================================================
 
 class TaskService:
-    """Connect the broker, persistent storage and local task handlers."""
+    """Connect the dispatch broker, worker, database and dashboard."""
 
-    def __init__(self, database_path: str, max_concurrency: int = 2):
-        if isinstance(max_concurrency, bool) or max_concurrency < 1:
+    def __init__(self, db_path, max_concurrency=2, task_timeout=15):
+        if (
+            isinstance(max_concurrency, bool)
+            or not isinstance(max_concurrency, int)
+            or max_concurrency < 1
+        ):
             raise ValueError("max_concurrency must be at least 1")
 
-        self.database_path = database_path
+        self.db = Database(db_path)
+
+        self.worker = Worker(
+            max_concurrency=max_concurrency,
+            task_timeout=task_timeout,
+        )
+
+        handlers.register_all(self.worker)
+
         self.max_concurrency = max_concurrency
-        self.database = Database(database_path)
 
-        # Broker must be created after database initialization.
-        self.broker: Broker | None = None
+        self.broker = WebBroker(node_id="web-broker")
+        self.transport = LocalInProcessTransport(self._on_message)
 
-        self._worker_tasks = []
-        self._active = False
+        self._pool = ThreadPoolExecutor(max_workers=1)
+
+        self._lock = asyncio.Lock()
+        self._wake = asyncio.Event()
+
+        self._hist = {}
+        self._val = {}
+        self._err = {}
+        self._jobs = set()
+
         self._running = 0
-        self._completed = 0
-        self._failed = 0
-        self._peak_running = 0
-        self._started_at = None
+        self.peak_running = 0
+
+        self._pump_task = None
+        self._seen = set()
+        self._active = False
+
+    # ======================================================
+    # DATABASE EXECUTION
+    # ======================================================
+
+    def _io(self, fn, *args, **kwargs):
+        return asyncio.get_running_loop().run_in_executor(
+            self._pool,
+            lambda: fn(*args, **kwargs),
+        )
+
+    # ======================================================
+    # LIFECYCLE
+    # ======================================================
 
     async def start(self):
-        """Initialize storage and start local execution workers."""
         if self._active:
             return
 
-        Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
+        await self._io(self.db.initialize)
 
-        # Initialize database tables before constructing the Broker.
-        self.database.initialize()
+        if await self._io(self.db.get_peer, PEER_ID) is None:
+            await self._io(
+                self.db.add_peer,
+                PEER_ID,
+                "in-process",
+                0,
+                "online",
+                now(),
+            )
 
-        if self.broker is None:
-            self.broker = Broker(database=self.database)
+        await self._recover()
 
         self._active = True
-        self._started_at = datetime.now(timezone.utc).isoformat()
-
-        self._worker_tasks = [
-            asyncio.create_task(
-                self._worker_loop(index + 1),
-                name=f"meshweaver-dashboard-worker-{index + 1}",
-            )
-            for index in range(self.max_concurrency)
-        ]
+        self._pump_task = asyncio.create_task(self._pump())
 
     async def stop(self):
-        """Stop workers cleanly without discarding queued tasks."""
         self._active = False
 
-        for task in self._worker_tasks:
-            task.cancel()
-
-        if self._worker_tasks:
+        if self._pump_task:
+            self._pump_task.cancel()
             await asyncio.gather(
-                *self._worker_tasks,
+                self._pump_task,
+                return_exceptions=True,
+            )
+            self._pump_task = None
+
+        for job in list(self._jobs):
+            job.cancel()
+
+        if self._jobs:
+            await asyncio.gather(
+                *list(self._jobs),
                 return_exceptions=True,
             )
 
-        self._worker_tasks.clear()
+        self._pool.shutdown(wait=True)
 
-    async def submit(
-        self,
-        task_name: str,
-        args: list,
-        kwargs: dict | None = None,
-    ):
-        """Validate and submit a task to the broker."""
-        if not self._active or self.broker is None:
+    # ======================================================
+    # PERSISTENCE
+    # ======================================================
+
+    def _blob(self, task_id, error=None):
+        return json.dumps(
+            {
+                "history": self._hist[task_id],
+                "value": self._val.get(task_id),
+                "error": error or self._err.get(task_id),
+                "success": (
+                    True if task_id in self._val
+                    else False if self._err.get(task_id)
+                    else None
+                ),
+            },
+            default=str,
+        )
+
+    async def _record(self, task_id, status, peer=None, note=None):
+        self._hist[task_id].append({
+            "status": status,
+            "at": now(),
+            **({"note": note} if note else {}),
+        })
+
+        await self._io(
+            self.db.update_task,
+            task_id=task_id,
+            status=status,
+            assigned_peer_id=peer,
+            result=self._blob(task_id),
+            last_error=self._err.get(task_id),
+        )
+
+    # ======================================================
+    # TASK SUBMISSION
+    # ======================================================
+
+    async def submit(self, name, args, kwargs=None):
+        if not self._active:
             raise RuntimeError("Task service is not running")
 
-        if task_name not in HANDLERS:
-            raise ValueError(f"Unknown task handler: {task_name}")
+        kwargs = kwargs or {}
 
-        if not isinstance(args, list):
+        if not isinstance(args, (list, tuple)):
             raise ValueError("Task args must be a list")
-
-        if kwargs is None:
-            kwargs = {}
 
         if not isinstance(kwargs, dict):
             raise ValueError("Task kwargs must be an object")
 
-        task = self.broker.register_task(
-            task_name,
-            args=tuple(args),
-            kwargs=kwargs,
-            max_attempts=1,
-        )
+        # Validate positional and keyword arguments.
+        handlers.validate(name, args, kwargs)
 
-        return task.task_id
-
-    async def _worker_loop(self, worker_number: int):
-        """Continuously consume queued tasks and execute them locally."""
-        while self._active:
-            task = await self.broker.wait_for_task()
-
-            if task is None:
-                continue
-
-            await self._execute(task, worker_number)
-
-    async def _execute(self, task, worker_number: int):
-        """Execute one task and persist its lifecycle and result."""
-        handler_entry = HANDLERS.get(task.name)
-
-        if handler_entry is None:
-            self._fail_task(task, f"Unknown handler: {task.name}")
-            return
-
-        handler = handler_entry[0]
-
-        try:
-            task.transition_to(TaskStatus.ASSIGNING)
-            self._persist(task)
-
-            task.transition_to(TaskStatus.ASSIGNED)
-            self._persist(task)
-
-            task.transition_to(TaskStatus.RUNNING)
-            self._persist(task)
-
-            self._running += 1
-            self._peak_running = max(
-                self._peak_running,
-                self._running,
+        async with self._lock:
+            task = self.broker.register_task(
+                name,
+                args=tuple(args),
+                kwargs=kwargs,
+                max_attempts=1,
             )
 
-            if asyncio.iscoroutinefunction(handler):
-                result = await handler(*task.args, **task.kwargs)
-            else:
-                result = await asyncio.to_thread(
-                    handler,
-                    *task.args,
-                    **task.kwargs,
+            task_id = task.task_id
+
+            self._hist[task_id] = [{
+                "status": "QUEUED",
+                "at": now(),
+            }]
+
+            try:
+                await self._io(
+                    self.db.add_task,
+                    task_id=task_id,
+                    task_type=name,
+                    payload=json.dumps({
+                        "args": list(args),
+                        "kwargs": dict(kwargs),
+                    }),
+                    status="QUEUED",
+                    result=self._blob(task_id),
                 )
 
-            serialized_result = json.dumps(result, default=str)
-
-            task.transition_to(TaskStatus.COMPLETED)
-
-            self.database.update_task(
-                task.task_id,
-                task.status.value,
-                result=serialized_result,
-            )
-
-            self._completed += 1
-
-        except asyncio.CancelledError:
-            if task.status == TaskStatus.RUNNING:
+            except Exception as exc:
                 task.transition_to(
                     TaskStatus.FAILED,
-                    error="Dashboard service stopped during execution",
+                    error=str(exc),
                 )
-                self._persist(task)
-                self._failed += 1
-            raise
 
-        except Exception as error:
-            self._fail_task(task, str(error))
+                raise StorageError(
+                    f"Could not persist task {task_id}: {exc}"
+                ) from exc
 
-        finally:
-            if task.status in (
-                TaskStatus.RUNNING,
-                TaskStatus.COMPLETED,
-                TaskStatus.FAILED,
-                TaskStatus.EXPIRED,
-            ):
-                if self._running > 0:
-                    self._running -= 1
+        self._wake.set()
+        return task_id
 
-    def _fail_task(self, task, message: str):
-        """Move a task to FAILED and persist the error."""
-        if not task.is_terminal:
-            task.transition_to(
-                TaskStatus.FAILED,
-                error=message,
-            )
-            self._persist(task)
-            self._failed += 1
+    # ======================================================
+    # TASK DISPATCH
+    # ======================================================
 
-    def _persist(self, task):
-        """Persist the task's current lifecycle state."""
-        self.database.update_task(
-            task.task_id,
-            task.status.value,
-            last_error=task.last_error,
+    async def _pump(self):
+        while True:
+            await self._wake.wait()
+            self._wake.clear()
+
+            async with self._lock:
+                while self.broker.pending_count() > 0:
+                    peer = PeerInfo(
+                        PEER_ID,
+                        0.0,
+                        0,
+                        self.max_concurrency,
+                    )
+
+                    assignment = await self.broker.dispatch_next(
+                        [peer],
+                        self.transport,
+                    )
+
+                    if assignment is None:
+                        break
+
+                    await self._record(
+                        assignment.task_id,
+                        "ASSIGNING",
+                        PEER_ID,
+                    )
+
+    # ======================================================
+    # INCOMING TASK MESSAGE
+    # ======================================================
+
+    async def _on_message(self, peer_id, message):
+        if message.message_type != MessageType.TASK_SUBMIT:
+            return
+
+        assignment_id = message.payload["assignment_id"]
+
+        # Avoid executing the same assignment twice.
+        if assignment_id in self._seen:
+            return
+
+        self._seen.add(assignment_id)
+
+        job = asyncio.create_task(
+            self._execute(peer_id, message)
         )
 
-    async def task(self, task_id: str):
-        """Return one task in the dashboard response format."""
-        if self.broker is None:
-            return None
+        self._jobs.add(job)
+        job.add_done_callback(self._jobs.discard)
+
+    # ======================================================
+    # WORKER EXECUTION
+    # ======================================================
+
+    async def _execute(self, peer, message):
+        payload = message.payload
+
+        task_id = payload["task_id"]
+        assignment_id = payload["assignment_id"]
+
+        def reply(message_type, **extra):
+            return Message(
+                message_type,
+                peer,
+                {
+                    "assignment_id": assignment_id,
+                    **extra,
+                },
+            )
 
         try:
-            task = self.broker.get_task(task_id)
-        except (KeyError, LookupError):
-            return None
+            # Tell Broker that Worker accepted the task.
+            self.broker.handle_message(
+                reply(MessageType.TASK_ACK)
+            )
 
-        record = self.database.get_task(task_id)
-        result = None
+            await self._record(
+                task_id,
+                "ASSIGNED",
+                peer,
+            )
 
-        if record and record.get("result"):
-            try:
-                result = json.loads(record["result"])
-            except (TypeError, json.JSONDecodeError):
-                result = record["result"]
-
-        data = task.to_dict()
-
-        data.update({
-            "submitted_at": data["created_at"],
-            "worker_id": (
-                "local-worker"
-                if task.status in (
-                    TaskStatus.ASSIGNED,
-                    TaskStatus.RUNNING,
-                    TaskStatus.COMPLETED,
+            # Apply Worker concurrency limit.
+            async with self.worker.semaphore:
+                self.broker.handle_message(
+                    reply(MessageType.TASK_STARTED)
                 )
-                else None
-            ),
-            "result": result,
-            "error": task.last_error or (
-                record.get("last_error") if record else None
-            ),
-            "history": [],
-        })
 
-        return data
+                await self._record(
+                    task_id,
+                    "RUNNING",
+                    peer,
+                )
 
-    async def tasks(self):
-        """Return all known tasks, newest first."""
-        if self.broker is None:
-            return []
+                self._running += 1
+                self.peak_running = max(
+                    self.peak_running,
+                    self._running,
+                )
 
-        records = self.broker.list_tasks()
-        output = []
+                try:
+                    result = await self.worker.dispatch({
+                        "task_name": payload["name"],
+                        "args": payload["args"],
+                        "kwargs": payload.get("kwargs", {}),
+                        "task_id": task_id,
+                        "assignment_id": assignment_id,
+                    })
+                finally:
+                    self._running -= 1
 
-        for task in reversed(records):
-            item = await self.task(task.task_id)
+            if result.success:
+                self._val[task_id] = result.result
 
-            if item is not None:
-                output.append(item)
+                self.broker.handle_message(
+                    reply(MessageType.TASK_RESULT)
+                )
 
-        return output
+                await self._record(
+                    task_id,
+                    "COMPLETED",
+                    peer,
+                )
 
-    async def stats(self):
-        """Return task counts for the dashboard."""
-        if self.broker is None:
-            all_tasks = []
-        else:
-            all_tasks = self.broker.list_tasks()
+            else:
+                self._err[task_id] = result.error
 
-        counts = {
-            status.value: 0
-            for status in TaskStatus
-        }
+                self.broker.handle_message(
+                    reply(
+                        MessageType.TASK_FAILED,
+                        error=result.error,
+                    )
+                )
 
-        for task in all_tasks:
-            counts[task.status.value] += 1
+                await self._record(
+                    task_id,
+                    "FAILED",
+                    peer,
+                )
+
+        except asyncio.CancelledError:
+            raise
+
+        except Exception as exc:
+            log.exception("Task %s crashed", task_id)
+
+            self._err[task_id] = f"{type(exc).__name__}: {exc}"
+
+            self.broker.handle_message(
+                reply(
+                    MessageType.TASK_FAILED,
+                    error=self._err[task_id],
+                )
+            )
+
+            await self._record(
+                task_id,
+                "FAILED",
+                peer,
+            )
+
+        finally:
+            self._wake.set()
+
+    # ======================================================
+    # RESTART RECOVERY
+    # ======================================================
+
+    async def _recover(self):
+        rows = await self._io(self.db.get_all_tasks)
+
+        for row in rows:
+            status = row["status"]
+
+            if status in TERMINAL:
+                continue
+
+            try:
+                current_status = TaskStatus(status)
+            except ValueError:
+                log.warning(
+                    "Task %s has unknown status %r; left untouched",
+                    row["task_id"],
+                    status,
+                )
+                continue
+
+            if (
+                TaskStatus.FAILED
+                not in ALLOWED_TRANSITIONS[current_status]
+            ):
+                continue
+
+            task_id = row["task_id"]
+
+            old_data = json.loads(row["result"] or "{}")
+
+            self._hist[task_id] = (
+                old_data.get("history")
+                or [{
+                    "status": status,
+                    "at": row["updated_at"],
+                }]
+            )
+
+            self._err[task_id] = (
+                f"Interrupted by server restart while {status}; "
+                "the task was not executed again."
+            )
+
+            await self._record(
+                task_id,
+                "FAILED",
+                row.get("assigned_peer_id"),
+                note=self._err[task_id],
+            )
+
+    # ======================================================
+    # TASK INFORMATION
+    # ======================================================
+
+    @staticmethod
+    def _view(row):
+        blob = json.loads(row["result"] or "{}")
+        history = blob.get("history") or []
+        payload = json.loads(row["payload"])
+
+        worker_id = row.get("assigned_peer_id")
 
         return {
-            "total_tasks": len(all_tasks),
-            "pending_tasks": counts[TaskStatus.QUEUED.value],
-            "running_tasks": counts[TaskStatus.RUNNING.value],
-            "completed_tasks": counts[TaskStatus.COMPLETED.value],
-            "failed_tasks": counts[TaskStatus.FAILED.value],
-            "expired_tasks": counts[TaskStatus.EXPIRED.value],
-            "peak_concurrent_running": self._peak_running,
+            "task_id": row["task_id"],
+            "name": row["task_type"],
+            "args": payload.get("args", []),
+            "kwargs": payload.get("kwargs", {}),
+            "status": row["status"],
+            "worker": worker_id,
+            "worker_id": worker_id,
+            "submitted_at": (
+                history[0]["at"]
+                if history
+                else row["created_at"]
+            ),
+            "updated_at": row["updated_at"],
+            "result": blob.get("value"),
+            "error": blob.get("error") or row.get("last_error"),
+            "history": history,
+        }
+
+    async def tasks(self):
+        rows = await self._io(self.db.get_all_tasks)
+
+        return sorted(
+            (self._view(row) for row in rows),
+            key=lambda task: task["submitted_at"],
+            reverse=True,
+        )
+
+    async def task(self, task_id):
+        row = await self._io(
+            self.db.get_task,
+            task_id,
+        )
+
+        return self._view(row) if row else None
+
+    # ======================================================
+    # DASHBOARD STATISTICS
+    # ======================================================
+
+    async def stats(self):
+        all_tasks = await self.tasks()
+
+        statuses = [
+            task["status"]
+            for task in all_tasks
+        ]
+
+        return {
+            "total_tasks": len(statuses),
+            "pending_tasks": sum(
+                status in PENDING
+                for status in statuses
+            ),
+            "running_tasks": statuses.count("RUNNING"),
+            "completed_tasks": statuses.count("COMPLETED"),
+            "failed_tasks": statuses.count("FAILED"),
+            "expired_tasks": statuses.count("EXPIRED"),
+            "peak_concurrent_running": self.peak_running,
             "max_concurrency": self.max_concurrency,
         }
 
+    # ======================================================
+    # WORKER INFORMATION
+    # ======================================================
+
     async def workers(self):
-        """Describe the local workers available to the dashboard."""
-        return [
-            {
-                "peer_id": f"local-worker-{number}",
-                "worker_id": f"local-worker-{number}",
-                "transport": "local in-process",
-                "running": self._running,
-                "running_tasks": self._running,
-                "max_concurrency": self.max_concurrency,
-                "assigned": 0,
-                "completed": self._completed,
-                "failed": self._failed,
-                "peak_concurrent_running": self._peak_running,
-                "handlers": sorted(HANDLERS),
-                "is_online": self._active,
-            }
-            for number in range(1, self.max_concurrency + 1)
+        all_tasks = await self.tasks()
+
+        mine = [
+            task
+            for task in all_tasks
+            if task["worker_id"] == PEER_ID
         ]
+
+        return [{
+            "peer_id": PEER_ID,
+            "worker_id": PEER_ID,
+            "transport": "local in-process (no TCP)",
+            "max_concurrency": self.max_concurrency,
+            "task_timeout_seconds": self.worker.task_timeout,
+            "handlers": sorted(self.worker.handlers),
+            "is_online": self._active,
+
+            "running": sum(
+                task["status"] == "RUNNING"
+                for task in mine
+            ),
+
+            "running_tasks": sum(
+                task["status"] == "RUNNING"
+                for task in mine
+            ),
+
+            "assigned": sum(
+                task["status"] in ("ASSIGNING", "ASSIGNED")
+                for task in mine
+            ),
+
+            "completed": sum(
+                task["status"] == "COMPLETED"
+                for task in mine
+            ),
+
+            "failed": sum(
+                task["status"] == "FAILED"
+                for task in mine
+            ),
+
+            "peak_concurrent_running": self.peak_running,
+        }]

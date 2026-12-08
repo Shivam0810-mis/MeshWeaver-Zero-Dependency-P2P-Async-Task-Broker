@@ -1,0 +1,5 @@
+# Optional web-demo dependencies (the MeshWeaver core stays standard-library only)
+fastapi>=0.110
+uvicorn>=0.29
+httpx>=0.27
+pytest>=8

@@ -8,6 +8,7 @@ from meshweaver.broker.models import TaskStatus
 from meshweaver.broker.peers import PeerInfo
 from meshweaver.core.errors import StorageError
 from meshweaver.storage.database import Database
+from meshweaver.broker.peers import PeerHealth
 
 
 class TestBrokerIntegration(unittest.TestCase):
@@ -126,6 +127,40 @@ class TestBrokerIntegration(unittest.TestCase):
 
         self.assertEqual(task.status, TaskStatus.QUEUED)
         self.assertEqual(broker.pending_count(), 1)
+
+    def test_no_healthy_peer_keeps_task_queued_until_recovery(self):
+        broker = Broker()
+
+        task = broker.submit_task("addition", 10, 20)
+
+        unavailable_peers = [
+            PeerInfo("peer-offline", 10, 0, 4, is_online=False),
+            PeerInfo("peer-unhealthy", 20, 0, 4, health=PeerHealth.UNHEALTHY),
+            PeerInfo("peer-degraded", 30, 0, 4, health=PeerHealth.DEGRADED),
+            PeerInfo("peer-draining", 40, 0, 4, is_draining=True),
+            PeerInfo("peer-full", 50, 4, 4),
+        ]
+
+        self.assertIsNone(broker.assign_next_task(unavailable_peers))
+        self.assertEqual(task.status, TaskStatus.QUEUED)
+        self.assertEqual(broker.pending_count(), 1)
+
+        healthy_peer = PeerInfo(
+            "peer-healthy",
+            60,
+            0,
+            4,
+            health=PeerHealth.HEALTHY,
+        )
+
+        assignment = broker.assign_next_task([healthy_peer])
+
+        self.assertIsNotNone(assignment)
+        assigned_task, selected_peer = assignment
+        self.assertEqual(assigned_task.task_id, task.task_id)
+        self.assertEqual(selected_peer.peer_id, "peer-healthy")
+        self.assertEqual(task.status, TaskStatus.ASSIGNED)
+        self.assertEqual(broker.pending_count(), 0)    
 
 
 if __name__ == "__main__":
