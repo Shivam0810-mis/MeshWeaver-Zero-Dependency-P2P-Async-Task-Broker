@@ -402,6 +402,7 @@ class DispatchBroker(Broker):
         self,
         assignment_id: str,
         peer_id: str,
+        result: Any = None,
     ) -> bool:
         """Mark an active assignment ``COMPLETED`` and release reservation once."""
         assignment = self._matches(assignment_id, peer_id)
@@ -414,6 +415,7 @@ class DispatchBroker(Broker):
         if task.status not in (TaskStatus.ASSIGNED, TaskStatus.RUNNING):
             return False
 
+        task.result = result
         task.transition_to(TaskStatus.COMPLETED)
         self._release_assignment(assignment_id)
         self._persist_task_status(task)
@@ -554,7 +556,11 @@ class DispatchBroker(Broker):
         if message.message_type == MessageType.TASK_STARTED:
             return self.mark_running(assignment_id, peer_id)
         if message.message_type == MessageType.TASK_RESULT:
-            return self.complete(assignment_id, peer_id)
+            return self.complete(
+                assignment_id,
+                peer_id,
+                message.payload.get("result"),
+            )
         if message.message_type == MessageType.TASK_REJECT:
             assignment = self._matches(assignment_id, peer_id)
             if assignment is None:

@@ -9,11 +9,19 @@ logger = logging.getLogger(__name__)
 
 
 class TCPServer:
-    def __init__(self, host="127.0.0.1", port=8888, registry=None, health_tracker=None):
+    def __init__(
+        self,
+        host="127.0.0.1",
+        port=8888,
+        registry=None,
+        health_tracker=None,
+        message_handler=None,
+    ):
         self.host = host
         self.port = port
         self.registry = registry if registry is not None else PeerRegistry()
         self._health_tracker = health_tracker if health_tracker is not None else HealthTracker()
+        self.message_handler = message_handler
         self._server = None
         self._stale_task = None
 
@@ -35,7 +43,45 @@ class TCPServer:
                     break
                 try:
                     msg = parse_message(data)
-                    if msg.type == "HELLO":
+                    if hasattr(msg, "message_type"):
+                        if self.message_handler is None:
+                            logger.warning(
+                                "Received task message %s but no message_handler is configured",
+                                msg.message_type.value,
+                            )
+                        else:
+                            result = self.message_handler(msg)
+
+                            if hasattr(result, "__aiter__"):
+                                async for response_message in result:
+                                    writer.write(
+                                        encode_message(response_message.to_dict())
+                                    )
+                                    await writer.drain()
+                            elif asyncio.iscoroutine(result):
+                                result = await result
+                                if result is not None:
+                                    responses = (
+                                        result if isinstance(result, (list, tuple))
+                                        else [result]
+                                    )
+                                    for response_message in responses:
+                                        writer.write(
+                                            encode_message(response_message.to_dict())
+                                        )
+                                        await writer.drain()
+                            elif result is not None:
+                                responses = (
+                                    result if isinstance(result, (list, tuple))
+                                    else [result]
+                                )
+                                for response_message in responses:
+                                    writer.write(
+                                        encode_message(response_message.to_dict())
+                                    )
+                                    await writer.drain()
+
+                    elif msg.type == "HELLO":
                         hello_peer_id = msg.payload.get("peer_id")
                         if hello_peer_id:
                             if self.registry.can_accept_connection(hello_peer_id):

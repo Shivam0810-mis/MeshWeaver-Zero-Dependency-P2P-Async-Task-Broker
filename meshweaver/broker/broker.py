@@ -134,10 +134,15 @@ class Broker:
             return
 
         try:
-            updated = self._database.update_task(
-                task_id=task.task_id,
-                status=task.status.value,
-            )
+            update_fields = {
+                "task_id": task.task_id,
+                "status": task.status.value,
+            }
+            if task.result is not None:
+                update_fields["result"] = json.dumps(task.result)
+            if task.last_error is not None:
+                update_fields["last_error"] = task.last_error
+            updated = self._database.update_task(**update_fields)
             if updated is False:
                 raise StorageError(
                     f"Could not persist status for task {task.task_id}: "

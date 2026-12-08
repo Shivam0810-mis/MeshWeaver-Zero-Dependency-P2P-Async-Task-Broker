@@ -133,6 +133,7 @@ class Task:
     )
     attempt_count: int = field(default=0, init=False)
     last_error: Optional[str] = field(default=None, init=False)
+    result: Any = field(default=None, init=False)
 
     def __post_init__(self) -> None:
         if not isinstance(self.name, str) or not self.name.strip():
@@ -247,6 +248,7 @@ class Task:
             "attempt_count": self.attempt_count,
             "max_attempts": self.max_attempts,
             "last_error": self.last_error,
+            "result": self.result,
             "deadline_at": (
                 self.deadline_at.isoformat()
                 if self.deadline_at is not None
