@@ -476,7 +476,12 @@ class TaskService:
 
             task_id = row["task_id"]
 
-            old_data = json.loads(row["result"] or "{}")
+            parsed_data = json.loads(row["result"] or "{}")
+            old_data = (
+                parsed_data
+                if isinstance(parsed_data, dict)
+                else {"value": parsed_data}
+            )
 
             self._hist[task_id] = (
                 old_data.get("history")
@@ -504,7 +509,12 @@ class TaskService:
 
     @staticmethod
     def _view(row):
-        blob = json.loads(row["result"] or "{}")
+        parsed_data = json.loads(row["result"] or "{}")
+        blob = (
+            parsed_data
+            if isinstance(parsed_data, dict)
+            else {"value": parsed_data}
+        )
         history = blob.get("history") or []
         payload = json.loads(row["payload"])
 
