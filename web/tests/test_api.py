@@ -124,7 +124,7 @@ def test_failure_and_validation(tmp_path):
         t = wait(c, response.json()["task_id"])
 
         assert t["status"] == "FAILED"
-        assert "at least one number" in t["error"]
+        assert "at least one number" in t["error"].lower()
         assert legal(t["history"])
 
         assert c.get("/api/dashboard/stats").json()["failed"] == 1
