@@ -26,14 +26,29 @@ class TaskCreate(BaseModel):
     kwargs: Dict[str, Any] = Field(default_factory=dict)
 
 
-def create_app(db_path="data/meshweaver_web.db", max_concurrency=2):
+def create_app(
+    db_path="data/meshweaver_web.db",
+    max_concurrency=2,
+    tcp_host="0.0.0.0",
+    tcp_port=8888,
+):
     os.makedirs(os.path.dirname(db_path) or ".", exist_ok=True)
 
     @asynccontextmanager
-    async def lifespan(app):
-        app.state.svc = TaskService(db_path, max_concurrency)
+    async def lifespan(app: FastAPI):
+        app.state.svc = TaskService(
+            db_path,
+            max_concurrency,
+            enable_tcp=os.getenv("MESHWEAVER_TCP_ENABLED", "false").lower()
+            == "true",
+            tcp_host=os.getenv("MESHWEAVER_TCP_HOST", "0.0.0.0"),
+            tcp_port=int(os.getenv("MESHWEAVER_TCP_PORT", "8888")),
+        )
+
         await app.state.svc.start()
+
         yield
+
         await app.state.svc.stop()
 
     app = FastAPI(

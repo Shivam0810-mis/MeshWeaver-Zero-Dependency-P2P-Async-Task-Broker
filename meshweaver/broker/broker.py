@@ -6,6 +6,8 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
+import logging
+
 from ..core.errors import StorageError
 from .interfaces import TaskQueueProtocol
 from .models import (
@@ -163,10 +165,7 @@ class Broker:
         if task.is_terminal or task.deadline_at is None:
             return False
 
-        current_time = (
-            self._utc_now() if now is None else normalize_deadline(now)
-        )
-
+        current_time = self._utc_now() if now is None else normalize_deadline(now)
         if current_time < task.deadline_at:
             return False
 
@@ -547,7 +546,6 @@ class Broker:
             previous_last_error = task.last_error
 
             task.transition_to(TaskStatus.FAILED)
-
             try:
                 self._persist_task_status(task)
             except StorageError:
@@ -569,7 +567,6 @@ class Broker:
         previous_last_error = task.last_error
 
         task.transition_to(TaskStatus.QUEUED)
-
         try:
             self._persist_task_status(task)
         except StorageError:
